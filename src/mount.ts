@@ -1,0 +1,33 @@
+import { createMoveTool, MOVE_CSS, type MoveEvents, type MoveTool } from "./move.ts"
+import { createTargets } from "./targets.ts"
+
+export type MountOptions = MoveEvents & {
+  /** Return true for your own interface on the page, so that it can't be selected. */
+  ignore?: (element: Element) => boolean
+}
+
+const COLORS =
+  ":host{all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;--hi:oklch(0.62 0.18 255);--hi-fill:oklch(0.56 0.18 255);--sf:#fff;--ink:#18181b;--float:0 0 0 .5px rgb(0 0 0/.18),0 1px 1px rgb(0 0 0/.06),0 3px 9px rgb(0 0 0/.06),0 6px 18px rgb(0 0 0/.03)}"
+
+/** Put the tool on the current page, in a shadow root of its own. Call `start()` to turn it on. */
+export function mountMove({ ignore, ...events }: MountOptions = {}): MoveTool & { unmount: () => void } {
+  const host = document.createElement("put-there")
+  const shadow = host.attachShadow({ mode: "open" })
+  shadow.innerHTML = `<style>${COLORS}${MOVE_CSS}</style><div></div>`
+  document.documentElement.append(host)
+  const { pathOf, labelOf } = createTargets()
+  const tool = createMoveTool({
+    ...events,
+    layer: shadow.querySelector("div")!,
+    pathOf: (element) => pathOf(element),
+    labelOf,
+    isPage: (element) => element !== host && !ignore?.(element),
+  })
+  return {
+    ...tool,
+    unmount() {
+      tool.stop()
+      host.remove()
+    },
+  }
+}
