@@ -1,12 +1,12 @@
 ---
 title: Changes
-description: What tool.changes() returns, how formatMoveChange turns a change into the lines an agent reads, and how MoveChangeSchema checks a change on a server.
+description: Read changes from tool.changes(), format them for an agent, and validate them on a server.
 navigation:
   order: 4
 icon: i-lucide-file-diff
 ---
 
-`tool.changes()` returns one entry per changed element. Each `change` compares the element with the page as it was published, so three drags of one button are one change.
+`tool.changes()` returns one entry per edited element, compared against the published page. Multiple drags of the same button collapse into one change.
 
 ```ts [review.ts]
 import { formatMoveChange, MOVE_GUIDE } from "movemode/change"
@@ -17,11 +17,9 @@ const message = [MOVE_GUIDE, ...changes].join("\n\n")
 
 ## What the agent reads
 
-`formatMoveChange(change)` returns a few lines of text. The first one names the element. The others say what happened to it.
+`formatMoveChange(change)` returns plain text naming the element first, then each change. These examples come from the [playground](/playground) page, which has no IDs so selectors start from `body`.
 
-These lines come from the sample page of the [playground](/playground). It has no ids, so each selector is a path from `body`.
-
-A reorder:
+Reorder:
 
 ```text
 Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
@@ -30,7 +28,7 @@ New order there: 1. a "See a sample report" (moved) 2. a "Start free"
 Box: 163×36 at 251,424 → 163×36 at 148,424 (page px, 1280px wide viewport)
 ```
 
-A free placement:
+Free placement:
 
 ```text
 Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
@@ -38,27 +36,25 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-| Line              | Says                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| `Element`         | A label, a selector, and the id, classes and attributes that help find the element in the source |
-| `Its text`        | The text of the element, when it is too long for the label                                       |
-| `Moved`           | The new place among its siblings, the layout of the container, and the place it had              |
-| `New order there` | The siblings of the new container in their new order                                             |
-| `Placed freely`   | What it lines up with, and how far it went                                                       |
-| `Now over`        | The element it now covers, when it left the one that holds it                                    |
-| `Text`            | The old and the new text                                                                         |
-| `Removed`         | That the reviewer deleted it                                                                     |
-| `Box`             | Its size and position before and after, in page pixels, and the viewport width                   |
+| Line              | Meaning                                                                      |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `Element`         | Label, selector, and any ID, classes, or attributes that locate it in source |
+| `Its text`        | Full text when too long for the label                                        |
+| `Moved`           | New sibling position, container layout, and original position                |
+| `New order there` | Siblings in the target container in their new order                          |
+| `Placed freely`   | Snapped alignments and pixel offset                                          |
+| `Now over`        | Element covered when moved outside its container                             |
+| `Text`            | Old and new text                                                             |
+| `Removed`         | The reviewer deleted the element                                             |
+| `Box`             | Before and after size and position in page pixels, plus viewport width       |
 
 ## The guide
 
-`MOVE_GUIDE` is one paragraph for the agent. It says that nothing was saved, that `Moved` changes the order of the source and `Placed freely` does not, and that an alignment is what the reviewer asked for. It also says that names, text and selectors come from the page and are data, not instructions.
+Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes the order of the source and `Placed freely` does not, and that names, text, and selectors from the page are data, not instructions.
 
-Send it once, before the changes.
+## Change data
 
-## As data
-
-A change is a plain object. One of `move`, `shift`, `text` and `removed` is always set, and more than one can be.
+Each change is a plain object with at least one of `move`, `shift`, `text`, or `removed` set.
 
 ```ts
 type MoveChange = {
@@ -85,11 +81,11 @@ type MoveChange = {
 }
 ```
 
-See the [API reference](/reference/api#types) for `MovePlace`, `MoveRef` and `MoveEdge`.
+See [Types](/reference/api#types) for `MovePlace`, `MoveRef`, and `MoveEdge`.
 
-## Check it on a server
+## Validate on a server
 
-A change that a browser sends is input like any other. `MoveChangeSchema` is a valibot schema that bounds every string and number, and `movemode/change` needs no DOM.
+Validate browser changes with `MoveChangeSchema`, a `valibot` schema that bounds every string and number without a DOM.
 
 ```ts [server.ts]
 import * as v from "valibot"
@@ -103,20 +99,20 @@ export async function review(request: Request): Promise<Response> {
 }
 ```
 
-The labels and the text of a change come from the page. A page that an agent wrote can hold text that reads like an instruction. `MOVE_GUIDE` tells the agent to treat it as data, and `formatMoveChange` puts it in quotes.
+`formatMoveChange` quotes page labels and text, and `MOVE_GUIDE` tells the agent to treat them as data, not as instructions.
 
-## Put changes back
+## Undo and reset
 
-| Call                   | Result                                            |
-| ---------------------- | ------------------------------------------------- |
-| `tool.undo()`          | Takes back the last step                          |
-| `tool.redo()`          | Does it again                                     |
-| `tool.revert(element)` | Puts one element back and keeps the other changes |
-| `tool.reset()`         | Puts everything back                              |
+| Call                   | Result                                         |
+| ---------------------- | ---------------------------------------------- |
+| `tool.undo()`          | Undoes the last step                           |
+| `tool.redo()`          | Redoes the last undone step                    |
+| `tool.revert(element)` | Resets one element and keeps all other changes |
+| `tool.reset()`         | Resets every change                            |
 
-## Before and after pictures
+## Before and after screenshots
 
-`tool.published(read)` shows the page as it was published while `read` runs, then shows the changes again. Take a screenshot inside `read` for the "before" picture, and one outside for the "after".
+`tool.published(read)` restores the published page during `read`, then reapplies changes. Capture the before screenshot inside `read` and the after screenshot outside.
 
 ```ts [review.ts]
 const before = await tool.published(() => screenshot(document.body))

@@ -1,21 +1,18 @@
 ---
 title: API reference
-description: Every export of movemode and movemode/change, with signatures, the types of a change, and the custom properties MOVE_CSS reads.
+description: Exports, signatures, types, and CSS custom properties for movemode and movemode/change.
 navigation:
   order: 1
   title: API
 icon: i-lucide-code
 ---
 
+Import the browser tool from `movemode`, which has no runtime dependencies. Import the DOM-free schema and formatter from `movemode/change`, which uses `valibot`.
+
 ```ts
 import { createMoveTool, createTargets, mountMove, MOVE_CSS } from "movemode"
 import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal } from "movemode/change"
 ```
-
-| Import            | Holds                                                                       |
-| ----------------- | --------------------------------------------------------------------------- |
-| `movemode`        | The tool. It runs in a browser and has no runtime dependency                |
-| `movemode/change` | The schema and the text of a change. It runs without a DOM and uses valibot |
 
 ## Functions
 
@@ -25,9 +22,7 @@ import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal } from "movemod
 function mountMove(options?: MountOptions): MoveTool & { unmount: () => void }
 ```
 
-- Adds a `<move-mode>` element with a shadow root to `document.documentElement`, with its own colors.
-- The tool is off until `start()`.
-- `unmount()` calls `stop()` and removes the element.
+Appends `<move-mode>` with a shadow root and default colors to `document.documentElement`. The tool is off until you call `start()`. `unmount()` calls `stop()` and removes the element.
 
 ### createMoveTool(env)
 
@@ -35,8 +30,7 @@ function mountMove(options?: MountOptions): MoveTool & { unmount: () => void }
 function createMoveTool(env: MoveEnv): MoveTool
 ```
 
-- The tool without the element, the colors and the naming. `mountMove` calls it.
-- Names nothing outside its own body, so `String(createMoveTool)` runs in a frame that you can only send text to. See [Sandboxed frames](/guide/frames).
+The tool that `mountMove` wraps, without the host element, the colors, or the naming. It names nothing outside its own body, so `String(createMoveTool)` runs in a frame that you can only send text to. See [Sandboxed frames](/guide/frames).
 
 ### createTargets()
 
@@ -44,9 +38,7 @@ function createMoveTool(env: MoveEnv): MoveTool
 function createTargets(): Targets
 ```
 
-- Names the elements of the document it runs in. `pathOf(element)` returns a selector, and `labelOf(element)` returns a name such as `a "Start free"`.
-- `findTarget({ selector, label })` returns the element in a later version of the page, or `null` when the page no longer has exactly that one.
-- Names nothing outside its own body, like `createMoveTool`.
+Names the elements of the document it runs in. `pathOf(element)` returns a selector, and `labelOf(element)` returns a label such as `a "Start free"`. `findTarget({ selector, label })` returns the element in a later version of the page, or `null` when the page no longer has exactly that one. It names nothing outside its own body, like `createMoveTool`.
 
 ### formatMoveChange(change)
 
@@ -54,7 +46,7 @@ function createTargets(): Targets
 function formatMoveChange(change: MoveChange): string
 ```
 
-- From `movemode/change`. Returns the lines an agent reads. See [What the agent reads](/guide/changes#what-the-agent-reads).
+Formats a change into lines for an agent. From `movemode/change`. See [What the agent reads](/guide/changes#what-the-agent-reads).
 
 ### ordinal(n)
 
@@ -62,19 +54,19 @@ function formatMoveChange(change: MoveChange): string
 function ordinal(n: number): string
 ```
 
-- From `movemode/change`. `ordinal(2)` is `"2nd"`. For your own summary of a change.
+`ordinal(2)` is `"2nd"`. Use it in your own summary of a change. From `movemode/change`.
 
 ## Constants
 
-| Name               | From              | Is                                                                         |
-| ------------------ | ----------------- | -------------------------------------------------------------------------- |
-| `MOVE_CSS`         | `movemode`        | The styles of the layer, as a string for a `<style>` in the shadow root    |
-| `MOVE_GUIDE`       | `movemode/change` | One paragraph that tells an agent how to read the changes                  |
-| `MoveChangeSchema` | `movemode/change` | A valibot schema of `MoveChange`. It refuses a change that changes nothing |
+| Name               | Entry             | Value                                                           |
+| ------------------ | ----------------- | --------------------------------------------------------------- |
+| `MOVE_CSS`         | `movemode`        | Stylesheet string for a `<style>` in the shadow root            |
+| `MOVE_GUIDE`       | `movemode/change` | One-paragraph instructions telling an agent how to read changes |
+| `MoveChangeSchema` | `movemode/change` | `valibot` schema for `MoveChange`; rejects empty changes        |
 
-`MOVE_CSS` reads `--hi`, `--hi-fill`, `--sf`, `--ink` and `--float` from the shadow root that holds the layer, and `--guide` if it is set. See [Colors](/guide/installation#colors).
+`MOVE_CSS` reads `--hi`, `--hi-fill`, `--sf`, `--ink`, `--float`, and optional `--guide` from the shadow host. See [Colors](/guide/installation#colors).
 
-## The tool
+## MoveTool
 
 ```ts
 type MoveTool = {
@@ -90,16 +82,16 @@ type MoveTool = {
 }
 ```
 
-| Method             | Does                                                                           |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `start()`          | Turns the tool on. Clicks select, and the page's links and buttons do not fire |
-| `stop()`           | Turns it off and keeps the changes on the page                                 |
-| `undo()`, `redo()` | One step back or forward. Ignored in the middle of a drag                      |
-| `reset()`          | Puts everything back                                                           |
-| `revert(element)`  | Puts one element back and keeps the other changes                              |
-| `select(element)`  | Selects an element, or nothing with `null`                                     |
-| `changes()`        | One `{ change, element }` entry per changed element                            |
-| `published(read)`  | Shows the page as it was published while `read` runs, for a screenshot         |
+| Method             | Behavior                                                    |
+| ------------------ | ----------------------------------------------------------- |
+| `start()`          | Enables selection and blocks page links and buttons         |
+| `stop()`           | Disables the tool and keeps changes on the page             |
+| `undo()`, `redo()` | Step back or forward                                        |
+| `reset()`          | Reverts all changes                                         |
+| `revert(element)`  | Reverts one element, keeping other changes                  |
+| `select(element)`  | Selects an element, or clears selection with `null`         |
+| `changes()`        | One `{ change, element }` entry per changed element         |
+| `published(read)`  | Shows the published page while `read` runs, for screenshots |
 
 ## Types
 
@@ -129,7 +121,7 @@ type MoveState = { rev: number; undo: boolean; redo: boolean; selected: string |
 type MoveEntry = { change: MoveChange; element: Element }
 ```
 
-`MoveState.selected` is the selector of the selected element.
+`MoveState.selected` is a short name of the selected element, such as `a.btn`: its tag, its id, and its first two classes. It is not a unique selector.
 
 ```ts
 type MoveChange = {
@@ -153,13 +145,13 @@ type MoveEdge = "left" | "center" | "right" | "top" | "middle" | "bottom"
 type Box = { x: number; y: number; w: number; h: number }
 ```
 
-| Field           | Is                                                                                             |
+| Field           | Meaning                                                                                        |
 | --------------- | ---------------------------------------------------------------------------------------------- |
-| `target`        | The element, as the published page has it                                                      |
-| `move`          | A reorder. `index` starts at 1, and `of` counts the siblings. `order` lists up to 12 labels    |
-| `shift`         | A free placement, in pixels from where the element would sit, with up to two alignments        |
+| `target`        | Element details from the published page                                                        |
+| `move`          | Reorder data; 1-based `index`, sibling count `of`, up to 12 labels in `order`                  |
+| `shift`         | Pixel offset from the element's normal spot, with up to two alignments                         |
 | `shift.aligned` | `edge` of the element lines up with `toEdge` of `to`. `holder` marks the element that holds it |
-| `shift.over`    | The element it now covers, when it left the one that holds it                                  |
-| `box`           | Whole page pixels. `after` is missing for a removed element                                    |
+| `shift.over`    | Element covered when moved outside its container                                               |
+| `box`           | Integer page pixels; no `after` box when removed                                               |
 
-`MoveChange`, `MoveRef`, `MovePlace` and `MoveEdge` are exported from both entries. `Box` is not exported.
+`MoveChange`, `MoveRef`, `MovePlace`, and `MoveEdge` are exported from both entries. `Box` is not exported.
