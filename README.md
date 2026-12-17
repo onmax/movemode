@@ -1,22 +1,22 @@
-# putthere
+# movemode
 
 Move things around on a rendered page, and get a description that a coding agent can apply to the source.
 
 A reviewer drags a button to the right edge of its row. The page changes only in their browser. Your app gets a validated object and these lines for the agent:
 
 ```text
-Element: a "Start free" `#start` (class "btn primary", href "#")
-Placed freely: aligned its right edge with the right edge of the element that holds it, div "Start free See a sample report" `#actions`. At this width that is 418px right from where it was. This is a position, not a reorder: its place in the document stays the same.
-Box: 93×36 at 148,424 → 93×36 at 566,424 (page px, 1280px wide viewport)
+Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
+Placed freely: aligned its right edge with the right edge of the element that holds it, div "Start free See a sample report" `body > div > main > section:nth-of-type(1) > div > div`. At this width that is 244px right from where it was. This is a position, not a reorder: its place in the document stays the same.
+Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-Not on npm yet. The API can still change.
+There is no release yet: `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are in `docs/`, and `pnpm docs:dev` opens them.
 
 ## Use
 
 ```ts
-import { mountMove } from "putthere"
-import { formatMoveChange, MOVE_GUIDE } from "putthere/change"
+import { mountMove } from "movemode"
+import { formatMoveChange, MOVE_GUIDE } from "movemode/change"
 
 const tool = mountMove({
   ignore: (element) => !!element.closest("#my-toolbar"),
@@ -31,7 +31,7 @@ const message = [MOVE_GUIDE, ...changes].join("\n\n")
 
 `changes()` returns one entry per element, however many times it was moved. Each entry compares the element with the page as it was published. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select` and `unmount`.
 
-On a server, check what a browser sent with `MoveChangeSchema` from `putthere/change` before you format it. That entry needs no DOM.
+On a server, check what a browser sent with `MoveChangeSchema` from `movemode/change` before you format it. That entry needs no DOM.
 
 ## What a reviewer can do
 
@@ -53,7 +53,7 @@ On a server, check what a browser sent with `MoveChangeSchema` from `putthere/ch
 `createMoveTool` and `createTargets` use nothing outside their own function bodies, so you can write them into a `srcdoc` frame as text:
 
 ```ts
-import { createMoveTool, createTargets, MOVE_CSS } from "putthere"
+import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
 
 const script = `
 const targets = (${createTargets})()
@@ -69,7 +69,7 @@ const tool = (${createMoveTool})({
 tool.start()`
 ```
 
-`MOVE_CSS` takes its colors from `--hi`, `--hi-fill`, `--sf`, `--ink` and `--float`, which you set on the host.
+`MOVE_CSS` takes its colors from `--hi`, `--hi-fill`, `--guide`, `--sf`, `--ink` and `--float`, which you set on the host.
 
 ## Develop
 
@@ -78,9 +78,12 @@ pnpm install
 pnpm exec playwright install chromium
 pnpm test
 pnpm demo
+pnpm docs:dev
 ```
 
 `pnpm demo` writes a sample page with a toolbar and a list of changes to `demo/dist/index.html`. Open it in a browser.
+
+`pnpm docs:dev` serves the docs on port 4391. Their playground runs the same toolbar on the same page, in a sandboxed frame, beside an editor for the page's HTML.
 
 ## License
 

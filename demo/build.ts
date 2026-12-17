@@ -16,7 +16,8 @@ await build({
   logLevel: "warn",
 })
 const script = await readFile(here("dist/demo.iife.js"), "utf8")
-const page = await readFile(here("page.html"), "utf8")
+// The sample page is the one the docs playground opens.
+const page = await readFile(here("../docs/examples/landing/index.html"), "utf8")
 const out = here("dist/index.html")
 await writeFile(
   out,

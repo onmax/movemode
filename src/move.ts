@@ -67,6 +67,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     "name",
   ]
   const EASE = "cubic-bezier(0.645, 0.045, 0.355, 1)"
+  const GLIDE = 220
   const REACH = 24
   const SNAP = 6
   const HOLD = 12
@@ -128,7 +129,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let scroller = 0
   let rev = 0
   let busy = false
-  let settling = 0
+  const glides = new Set<Animation>()
   const done: Op[] = []
   const undone: Op[] = []
   const shifts = new Map<Element, Spot & { base: [number, number]; inline: string }>()
@@ -356,13 +357,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         dy = was.top - now.top
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
       const [x, y] = translateOf(el)
-      settling++
       const glide = el.animate([{ translate: `${x + dx}px ${y + dy}px` }, { translate: `${x}px ${y}px` }], {
-        duration: 220,
+        duration: GLIDE,
         easing: EASE,
       })
+      glides.add(glide)
       const landed = () => {
-        settling--
+        glides.delete(glide)
         redraw()
       }
       glide.addEventListener("finish", landed)
@@ -562,7 +563,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const r = outline(hovered, "mv-hover")
       drawTag(nameOf(hovered), r.left, r.top - 20 < 2 ? r.top + 2 : r.top - 20)
     }
-    if (settling) redraw()
+    if (glides.size) redraw()
     if (!selected) return
     const r = outline(selected, "mv-sel")
     const parent = selected.parentElement
@@ -885,6 +886,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const els = touched()
     if (!els.length) return []
     editing?.finish(true)
+    // onChange fires while a drop still glides into place, and the boxes are of where things land. Setting the time,
+    // unlike finish(), sends no finish event when the time is set back before the next frame.
+    const gliding = [...glides].map((glide) => [glide, glide.currentTime] as const)
+    for (const [glide] of gliding) glide.currentTime = GLIDE
     const at = { x: scrollX, y: scrollY }
     const now = new Map(
       els.map((el) => [
@@ -975,10 +980,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     })
     for (const op of done) op.redo()
     scrollTo(at.x, at.y)
+    for (const [glide, time] of gliding) glide.currentTime = time
     return entries
   }
   async function published<T>(read: () => Promise<T>) {
     editing?.finish(true)
+    for (const glide of glides) glide.finish()
     const at = { x: scrollX, y: scrollY }
     busy = true
     for (const op of done.toReversed()) op.undo()
