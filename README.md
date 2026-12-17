@@ -10,7 +10,7 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-There is no release yet: `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are in `docs/`, and `pnpm docs:dev` opens them.
+There is no release yet: `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are at [movemode.onmax.me](https://movemode.onmax.me).
 
 ## Use
 

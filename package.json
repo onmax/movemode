@@ -42,6 +42,7 @@
     "build": "tsdown",
     "demo": "node demo/build.ts",
     "docs:build": "pnpm --filter movemode-docs build",
+    "docs:deploy": "pnpm --filter movemode-docs run deploy",
     "docs:dev": "pnpm --filter movemode-docs dev",
     "fmt": "oxfmt",
     "lint": "oxlint --deny-warnings && oxfmt --check",

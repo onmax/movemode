@@ -7,4 +7,5 @@
 - Tests run with reduced motion, so nothing glides. A test of what happens during a drop's animation passes `"no-preference"` to `withFrame`.
 - `docs/` is a ViteHub Docs site. Its playground loads `demo/dist/demo.iife.js` from `/demo`, and `pnpm demo` and the playground share one sample page, `docs/examples/landing/index.html`. `pnpm docs:build` runs `pnpm demo` first.
 - The change texts in the README and in `docs/content` are copied from that sample page at 1280px wide. Copy them again when `formatMoveChange` or the page changes: a text written by hand soon says something the tool does not.
+- The docs are the `movemode-docs` Worker at movemode.onmax.me. `pnpm docs:deploy` builds them for Cloudflare and deploys them with `docs/wrangler.jsonc`; run it from a commit that is on `main`. A page's HTML file is served before the Worker runs, so Markdown comes from `/guide.md`, not from `Accept: text/markdown` on `/guide`.
 - `docs/package.json` lists `nitro` because the prerender build imports it from `docs/`, where pnpm only puts direct dependencies. Keep it on the version Nuxt uses.

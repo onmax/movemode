@@ -1,0 +1,11 @@
+{
+  // The Worker behind movemode.onmax.me. A Cloudflare build (`pnpm docs:deploy`, or Workers Builds, which sets
+  // WORKERS_CI) makes Nitro merge this file with its entry and the prerendered pages into .output/server/wrangler.json,
+  // and `wrangler deploy` from this folder ships that one.
+  "name": "movemode-docs",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "movemode.onmax.me", "custom_domain": true }],
+  // Workers Builds runs `wrangler preview` for branches other than main, which needs this block.
+  "previews": {},
+}
