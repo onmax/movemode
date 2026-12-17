@@ -30,6 +30,11 @@ async function write(value: string, key: string) {
   feedbackTimer = setTimeout(() => (feedback.value = ""), 2000)
 }
 
+// Release the editor's Tab and arrow keys when a control outside the demo gets focus.
+function onFocus(event: FocusEvent) {
+  if (!event.composedPath().includes(canvas.value!)) tool.select(null)
+}
+
 onMounted(() => {
   const shadow = overlay.value!.attachShadow({ mode: "open" })
   const style = document.createElement("style")
@@ -65,9 +70,11 @@ onMounted(() => {
     },
   })
   tool.start()
+  document.addEventListener("focusin", onFocus)
 })
 onBeforeUnmount(() => {
   clearTimeout(feedbackTimer)
+  document.removeEventListener("focusin", onFocus)
   tool.stop()
 })
 </script>
@@ -137,7 +144,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: calc(100svh - 9rem);
+  min-height: min(42rem, calc(100svh - 9rem));
   padding: clamp(2rem, 6vh, 5rem) 1rem 4rem;
   --blue: oklch(0.61 0.21 255);
 }
