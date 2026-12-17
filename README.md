@@ -1,8 +1,8 @@
 # movemode
 
-Move things around on a rendered page, and get a description that a coding agent can apply to the source.
+Move, edit, and delete elements on a rendered page, and get plain text a coding agent can apply to the source.
 
-A reviewer drags a button to the right edge of its row. The page changes only in their browser. Your app gets a validated object and these lines for the agent:
+Nothing is saved to the source. When a reviewer drags a button to the right edge of its row, your app gets a validated object and these lines:
 
 ```text
 Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
@@ -10,7 +10,7 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-There is no release yet: `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are at [movemode.onmax.me](https://movemode.onmax.me).
+There is no release yet. `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are at [movemode.onmax.me](https://movemode.onmax.me).
 
 ## Use
 
@@ -29,28 +29,28 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`changes()` returns one entry per element, however many times it was moved. Each entry compares the element with the page as it was published. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select` and `unmount`.
+`changes()` returns one entry per edited element against the published page. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select`, and `unmount`.
 
-On a server, check what a browser sent with `MoveChangeSchema` from `movemode/change` before you format it. That entry needs no DOM.
+On a server, validate browser changes with `MoveChangeSchema` from `movemode/change`, without a DOM.
 
-## What a reviewer can do
+## Gestures
 
-| Gesture                  | Result                                                           |
-| ------------------------ | ---------------------------------------------------------------- |
-| Drag onto a line         | Reorders the element, or moves it into another container         |
-| Drag to open space       | Places it there and snaps to the edges and centers around it     |
-| Shift while dragging     | Keeps to a straight line and snaps from 12px away instead of 6px |
-| Alt while dragging       | Always places it, even over a sibling                            |
-| Ctrl or ⌘ while dragging | Drops it inside what is under the pointer                        |
-| Arrow keys               | Move it one place, or with Alt nudge it 1px (10px with Shift)    |
-| Double-click, or Enter   | Edits its text                                                   |
-| Backspace                | Deletes it                                                       |
-| Shift Enter              | Selects the parent                                               |
-| Ctrl or ⌘ Z              | Undoes. Add Shift to redo                                        |
+| Gesture               | Result                                                  |
+| --------------------- | ------------------------------------------------------- |
+| Drag onto a line      | Reorder or move into another container                  |
+| Drag to open space    | Place freely and snap to nearby edges and centers       |
+| Shift + drag          | Lock to one axis, snap at 12px instead of 6px           |
+| Alt + drag            | Place freely, even over a sibling                       |
+| Ctrl or ⌘ + drag      | Drop inside the element under the pointer               |
+| Arrow keys            | Move one place. With Alt, nudge 1px, or 10px with Shift |
+| Double-click or Enter | Edit text                                               |
+| Backspace             | Delete                                                  |
+| Shift + Enter         | Select parent                                           |
+| Ctrl or ⌘ + Z         | Undo. Add Shift to redo                                 |
 
-## Inside a sandboxed frame
+## Sandboxed frames
 
-`createMoveTool` and `createTargets` use nothing outside their own function bodies, so you can write them into a `srcdoc` frame as text:
+`createMoveTool` and `createTargets` reference nothing outside their own bodies, so you can write them into a `srcdoc` frame as text:
 
 ```ts
 import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
@@ -69,7 +69,7 @@ const tool = (${createMoveTool})({
 tool.start()`
 ```
 
-`MOVE_CSS` takes its colors from `--hi`, `--hi-fill`, `--guide`, `--sf`, `--ink` and `--float`, which you set on the host.
+`MOVE_CSS` reads `--hi`, `--hi-fill`, `--guide`, `--sf`, `--ink`, and `--float` from the shadow host.
 
 ## Develop
 
@@ -81,9 +81,7 @@ pnpm demo
 pnpm docs:dev
 ```
 
-`pnpm demo` writes a sample page with a toolbar and a list of changes to `demo/dist/index.html`. Open it in a browser.
-
-`pnpm docs:dev` serves the docs on port 4391. Their playground runs the same toolbar on the same page, in a sandboxed frame, beside an editor for the page's HTML.
+`pnpm demo` builds a sample page with a toolbar to `demo/dist/index.html`. `pnpm docs:dev` serves the docs on port 4391, including a live playground with an HTML editor.
 
 ## License
 

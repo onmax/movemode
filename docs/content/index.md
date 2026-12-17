@@ -10,13 +10,13 @@ seo:
 
 # Move it on the page. The agent gets the change.
 
-A reviewer drags a button to the right edge of its row. The page changes only in their browser, and your app gets a validated object and a few lines for the agent that owns the source.
+Reviewers move, edit, and delete elements in the browser. Nothing is saved to the source. Your app gets validated data and plain text for a coding agent.
 
 ::
 
 ## What your app gets
 
-The reviewer placed the second button of a row at its right edge. `formatMoveChange` wrote this for the agent:
+After a reviewer drags a button to the right edge of its row, `formatMoveChange` writes this text:
 
 ```text
 Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
@@ -24,9 +24,7 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-A reorder says which place the element has now and what sits before and after it. A free placement says what it lines up with, so the agent writes a layout rule that holds at any width and uses the pixels only to check the result.
-
-Read [Changes](/guide/changes) for each line and for the schema that checks a change on a server.
+Reorders list the element's new position and neighbors. Free placements name the edges it snapped to, so the agent writes a responsive layout rule and uses the pixel box to verify the result. See [Changes](/guide/changes) for every line and the server validation schema.
 
 ## Put it on a page
 
@@ -42,16 +40,12 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`mountMove` draws in a shadow root of its own, so the page's styles and yours stay apart. See [Installation](/guide/installation).
+`mountMove` draws inside its own shadow root, keeping its styles separate from the page. See [Installation](/guide/installation).
 
-## What a reviewer can do
+## Gestures
 
-Drag an element onto a line to reorder it, or into open space to place it there. It snaps to the edges and centers around it, and Shift keeps it on a straight line. A double-click edits the text, and Backspace deletes the element. Every step can be undone.
+Drag onto a drop line to reorder, or into open space to place with alignment snapping. Double-click to edit text, press Backspace to delete, and undo any step. See [Gestures](/guide/gestures) for every shortcut.
 
-Read [Gestures](/guide/gestures) for the full list.
+## Sandboxed previews
 
-## Made for sandboxed previews
-
-`createMoveTool` uses nothing outside its own function body. A host that shows untrusted HTML in a sandboxed frame writes the function into the frame as text. The page at the top and the [playground](/playground) run in a sandboxed frame.
-
-Read [Sandboxed frames](/guide/frames).
+`createMoveTool` references nothing outside its own body, so you can write it as text into a sandboxed `srcdoc` frame for untrusted HTML. Both the demo above and the [playground](/playground) run in sandboxed frames. See [Sandboxed frames](/guide/frames).

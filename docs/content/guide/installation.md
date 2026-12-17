@@ -6,20 +6,20 @@ navigation:
 icon: i-lucide-download
 ---
 
+Install `movemode` on a page you control.
+
 ```sh pm
 pnpm add movemode
 ```
 
-Requirements and package details:
-
 - ESM only.
-- `movemode` runs in a browser and has no runtime dependency.
-- `movemode/change` runs anywhere, on Node 22.12 or later. Its only dependency is valibot.
 - The package is at 0.x, so the API can still change.
+- `movemode` runs in the browser with no runtime dependencies.
+- `movemode/change` runs on Node 22.12+ with no DOM and depends only on `valibot`.
 
-## Mount it
+## Mount the tool
 
-`mountMove` adds a `<move-mode>` element with a shadow root to the page, and returns the tool. The tool is off until you call `start()`.
+`mountMove` appends `<move-mode>` with its own shadow root and returns the tool. The tool is off until you call `start()`.
 
 ```ts [review.ts]
 import { mountMove } from "movemode"
@@ -34,11 +34,11 @@ const tool = mountMove({
 document.querySelector("#move")?.addEventListener("click", () => tool.start())
 ```
 
-While the tool is on, a click selects an element, and the page's own links and buttons do not fire. `stop()` turns it off and keeps the changes on the page. `unmount()` turns it off and removes the element.
+While on, clicks select elements instead of firing page links and buttons. `stop()` turns it off and keeps edits on the page; `unmount()` stops it and removes `<move-mode>`.
 
-## Follow what happens
+## Track state
 
-`onChange` runs after every selection and every edit. `rev` grows only when the page changed, so compare it to know when to read the changes again.
+`onChange` runs on every selection and edit. Compare `state.rev` to call `tool.changes()` only when the page changes.
 
 ```ts [review.ts]
 import { mountMove, type MoveState } from "movemode"
@@ -57,7 +57,7 @@ const tool = mountMove({
 })
 ```
 
-## Read the changes
+## Read changes
 
 ```ts [review.ts]
 import { formatMoveChange, MOVE_GUIDE } from "movemode/change"
@@ -66,13 +66,11 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`changes()` returns one `{ change, element }` entry per changed element. `change` is plain data that you can send to a server. `element` is the element on the page, for `tool.revert(element)` or `tool.select(element)`.
-
-`MOVE_GUIDE` is one paragraph that tells the agent how to read the changes. Send it once, before them. See [Changes](/guide/changes).
+`changes()` returns one `{ change, element }` per edited element. Send `change` to a server, or pass `element` to `tool.revert()` or `tool.select()`. Prepend `MOVE_GUIDE` once before the list. See [Changes](/guide/changes).
 
 ## Colors
 
-`mountMove` sets its own colors. To change them, set the custom properties on the element:
+Override colors with CSS custom properties on `move-mode`:
 
 ```css [review.css]
 move-mode {
@@ -81,11 +79,11 @@ move-mode {
 }
 ```
 
-| Property    | Colors                                           |
-| ----------- | ------------------------------------------------ |
-| `--hi`      | The outlines, the drop line and the focus ring   |
-| `--hi-fill` | The background of the size and position tag      |
-| `--guide`   | The alignment guides. Pink by default            |
-| `--sf`      | The background of the selected element's toolbar |
-| `--ink`     | The icons of that toolbar                        |
-| `--float`   | Its shadow                                       |
+| Property    | Controls                            |
+| ----------- | ----------------------------------- |
+| `--hi`      | Outlines, drop line, and focus ring |
+| `--hi-fill` | Size and position tag background    |
+| `--guide`   | Alignment guides, pink by default   |
+| `--sf`      | Element toolbar background          |
+| `--ink`     | Element toolbar icons               |
+| `--float`   | Element toolbar shadow              |

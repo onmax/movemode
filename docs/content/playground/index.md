@@ -1,6 +1,6 @@
 ---
 title: Playground
-description: Move, place, reword and delete the elements of a sample page, and read what a coding agent would get.
+description: Try movemode on a sample page and inspect the output a coding agent receives.
 layout: playground
 render: app/playground/render.ts
 icon: i-lucide-square-mouse-pointer
@@ -12,8 +12,8 @@ examples:
     open: index.html
 ---
 
-The output is a sample page with movemode turned on. Drag an element onto a line to reorder it, or into open space to place it. Hold Shift to keep to a straight line. Then open **Changes** in the toolbar at the bottom of the output to read what an agent would get.
+Drag elements on the sample page to reorder or place them, and hold Shift for a straight line. Open **Changes** in the bottom toolbar to read what an agent gets.
 
-`index.html` is the page. Edit it, and the output starts again from your markup.
+Edit `index.html` to test your own markup.
 
 The output is a sandboxed frame, so the tool runs there the way [Sandboxed frames](/guide/frames) describes.

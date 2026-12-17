@@ -1,14 +1,14 @@
 ---
 title: Sandboxed frames
-description: Run movemode inside a sandboxed srcdoc frame by writing createMoveTool and createTargets into it as text.
+description: Embed movemode in a sandboxed srcdoc frame by writing createMoveTool and createTargets as text.
 navigation:
   order: 5
 icon: i-lucide-frame
 ---
 
-A host that shows HTML it does not trust puts it in a frame with `sandbox="allow-scripts"`. The frame has an origin of its own. It cannot import your bundle, and you cannot reach its document. You can only send it text.
+Put untrusted HTML in a frame with `sandbox="allow-scripts"`. That frame has its own origin, cannot import your bundle, and only accepts text from the host.
 
-`createMoveTool` and `createTargets` name nothing outside their own function bodies. `String(createMoveTool)` is the whole tool, so you write it into the frame's document.
+`createMoveTool` and `createTargets` reference nothing outside their own bodies, so you can write them into `srcdoc` with `String()`.
 
 ```ts [frame.ts]
 import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
@@ -33,23 +33,23 @@ tool.start()`
 frame.srcdoc = `${page}<script>${script.replaceAll("</script", "<\\/script")}</script>`
 ```
 
-## The environment
+## Environment options
 
 `createMoveTool(env)` takes what `mountMove` builds for you.
 
-| Field                        | Is                                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `layer`                      | An element above the page, styled by `MOVE_CSS`, where the tool draws              |
-| `pathOf`                     | A function that returns a selector for an element                                  |
-| `labelOf`                    | A function that returns a name a reader recognises, such as `a "Start free"`       |
-| `isPage`                     | A function that returns false for your own interface, so that it can't be selected |
-| `onChange`, `onLeave`, `say` | The same events as `mountMove`                                                     |
+| Field                        | Purpose                                                              |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `layer`                      | Element above the page, styled with `MOVE_CSS`, where the tool draws |
+| `pathOf`                     | Returns a selector for an element                                    |
+| `labelOf`                    | Returns a readable label, such as `a "Start free"`                   |
+| `isPage`                     | Returns `false` for your own UI so it cannot be selected             |
+| `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                        |
 
-`MOVE_CSS` reads its colors from the shadow root that holds the layer. Set `--hi`, `--hi-fill`, `--sf`, `--ink` and `--float` on the host, and `--guide` if you want another color for the guides. [Colors](/guide/installation#colors) says what each one colors.
+Set `--hi`, `--hi-fill`, `--sf`, `--ink`, `--float`, and optional `--guide` on the shadow host. See [Colors](/guide/installation#colors).
 
-## Read the changes in the host
+## Reading changes in the host
 
-The frame posts messages to the page that holds it. Check that a message comes from your frame, then check its content with `MoveChangeSchema`: the page in the frame can post anything.
+Check that `event.source` matches your frame, then validate the message with `MoveChangeSchema` because the framed page can post anything.
 
 ```ts [host.ts]
 import * as v from "valibot"
@@ -64,8 +64,8 @@ addEventListener("message", (event) => {
 })
 ```
 
-## Keep the functions whole
+## Bundling rules
 
-A bundler can minify the two functions, and they still work, because every name they use is inside them. Do not wrap them or add a helper next to them: the frame gets only the text of the function.
+Minification is safe because both functions are self-contained. Do not wrap them or add external helpers, since the frame only receives each function's text.
 
-The [playground](/playground) runs this way. Its output is a frame with `sandbox="allow-scripts allow-popups"`.
+The [playground](/playground) output is a frame with `sandbox="allow-scripts allow-popups"`. It loads the tool from a script file instead of inline text.
