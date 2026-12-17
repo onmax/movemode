@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url"
 export default defineNuxtConfig({
   modules: ["@vite-hub/docs/nuxt"],
   docs: {
+    sources: [{ source: "content", exclude: ["landing/**"] }],
+    base: "/",
     site: {
       name: "movemode",
       url: "https://movemode.onmax.me",

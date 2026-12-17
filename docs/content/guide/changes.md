@@ -1,12 +1,12 @@
 ---
 title: Changes
-description: Read changes from tool.changes(), format them for an agent, and validate them on a server.
+description: Read tool.changes(), format them for a coding agent, and validate them on a server.
 navigation:
   order: 4
 icon: i-lucide-file-diff
 ---
 
-`tool.changes()` returns one entry per edited element, compared against the published page. Multiple drags of the same button collapse into one change.
+`tool.changes()` returns one entry per edited element against the published page. Repeated drags of the same element collapse into one change.
 
 ```ts [review.ts]
 import { formatMoveChange, MOVE_GUIDE } from "movemode/change"
@@ -17,7 +17,7 @@ const message = [MOVE_GUIDE, ...changes].join("\n\n")
 
 ## What the agent reads
 
-`formatMoveChange(change)` returns plain text naming the element first, then each change. These examples come from the [playground](/playground) page, which has no IDs so selectors start from `body`.
+`formatMoveChange(change)` names the element first, then lists each change. Both examples come from the [playground](/playground) page, which has no IDs so selectors start at `body`.
 
 Reorder:
 
@@ -36,25 +36,25 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-| Line              | Meaning                                                                      |
-| ----------------- | ---------------------------------------------------------------------------- |
-| `Element`         | Label, selector, and any ID, classes, or attributes that locate it in source |
-| `Its text`        | Full text when too long for the label                                        |
-| `Moved`           | New sibling position, container layout, and original position                |
-| `New order there` | Siblings in the target container in their new order                          |
-| `Placed freely`   | Snapped alignments and pixel offset                                          |
-| `Now over`        | Element covered when moved outside its container                             |
-| `Text`            | Old and new text                                                             |
-| `Removed`         | The reviewer deleted the element                                             |
-| `Box`             | Before and after size and position in page pixels, plus viewport width       |
+| Line              | Meaning                                                                |
+| ----------------- | ---------------------------------------------------------------------- |
+| `Element`         | Label, selector, and any ID, classes, or attributes for finding it     |
+| `Its text`        | Full text when too long for the label                                  |
+| `Moved`           | New sibling position, container layout, and original position          |
+| `New order there` | Siblings in the target container in their new order                    |
+| `Placed freely`   | Snapped alignments and pixel offset                                    |
+| `Now over`        | Element covered when moved outside its container                       |
+| `Text`            | Old and new text                                                       |
+| `Removed`         | Reviewer deleted the element                                           |
+| `Box`             | Before and after size and position in page pixels, plus viewport width |
 
 ## The guide
 
-Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes the order of the source and `Placed freely` does not, and that names, text, and selectors from the page are data, not instructions.
+Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes source order while `Placed freely` only changes position, and that page names, text, and selectors are data rather than instructions.
 
 ## Change data
 
-Each change is a plain object with at least one of `move`, `shift`, `text`, or `removed` set.
+Each change is a plain object with at least one of `move`, `shift`, `text`, or `removed`.
 
 ```ts
 type MoveChange = {
@@ -85,7 +85,7 @@ See [Types](/reference/api#types) for `MovePlace`, `MoveRef`, and `MoveEdge`.
 
 ## Validate on a server
 
-Validate browser changes with `MoveChangeSchema`, a `valibot` schema that bounds every string and number without a DOM.
+Validate incoming changes with `MoveChangeSchema`, a DOM-free `valibot` schema that bounds every string and number.
 
 ```ts [server.ts]
 import * as v from "valibot"
@@ -99,20 +99,20 @@ export async function review(request: Request): Promise<Response> {
 }
 ```
 
-`formatMoveChange` quotes page labels and text, and `MOVE_GUIDE` tells the agent to treat them as data, not as instructions.
+`formatMoveChange` quotes page labels and text, and `MOVE_GUIDE` tells the agent to treat them as data, not instructions.
 
 ## Undo and reset
 
-| Call                   | Result                                         |
-| ---------------------- | ---------------------------------------------- |
-| `tool.undo()`          | Undoes the last step                           |
-| `tool.redo()`          | Redoes the last undone step                    |
-| `tool.revert(element)` | Resets one element and keeps all other changes |
-| `tool.reset()`         | Resets every change                            |
+| Call                   | Result                                             |
+| ---------------------- | -------------------------------------------------- |
+| `tool.undo()`          | Undoes the last step; a group drag counts as one   |
+| `tool.redo()`          | Redoes the last undone step                        |
+| `tool.revert(element)` | Resets one element while keeping all other changes |
+| `tool.reset()`         | Resets every change                                |
 
 ## Before and after screenshots
 
-`tool.published(read)` restores the published page during `read`, then reapplies changes. Capture the before screenshot inside `read` and the after screenshot outside.
+`tool.published(read)` restores the published page while `read` runs, then reapplies edits. Capture the before screenshot inside `read` and the after screenshot outside.
 
 ```ts [review.ts]
 const before = await tool.published(() => screenshot(document.body))

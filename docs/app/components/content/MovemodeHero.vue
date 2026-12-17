@@ -1,102 +1,415 @@
 <script setup lang="ts">
-// `::movemode-hero`: the headline and the pitch in the default slot, beside the sample page of the playground with
-// movemode turned on. `pnpm demo` builds that page, and nuxt.config.ts serves it at /demo.
+import { computed, onBeforeUnmount, onMounted, ref } from "vue"
+import { createMoveTool, createTargets, MOVE_CSS, type MoveTool } from "../../../../src/index.ts"
+import { formatMoveChange, MOVE_GUIDE } from "../../../../src/change.ts"
+import copy from "../../home.json"
+
+const canvas = ref<HTMLElement>()
+const overlay = ref<HTMLElement>()
+const demo = ref(true)
+const edits = ref<string[]>([])
+const feedback = ref("")
+const managers = ["npm", "pnpm", "yarn", "bun"]
+const manager = ref("pnpm")
+const command = computed(() =>
+  manager.value === "agent"
+    ? copy.prompt
+    : `${manager.value} ${manager.value === "npm" ? "install" : "add"} ../movemode`,
+)
+let tool: MoveTool
+let feedbackTimer: ReturnType<typeof setTimeout>
+
+async function write(value: string, key: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    feedback.value = key
+  } catch {
+    feedback.value = "error"
+  }
+  clearTimeout(feedbackTimer)
+  feedbackTimer = setTimeout(() => (feedback.value = ""), 2000)
+}
+
+onMounted(() => {
+  const shadow = overlay.value!.attachShadow({ mode: "open" })
+  const style = document.createElement("style")
+  style.textContent =
+    MOVE_CSS +
+    `
+    .mv,.mv-surface{position:absolute}
+    .mv-tag{display:none}
+    .mv-surface{touch-action:pan-y pinch-zoom}
+    .mv-fx>*{z-index:2147483100}
+    .mv-bar,.mv-field{z-index:2147483101}
+    .mv-hover{background:color-mix(in oklab,var(--hi) 6%,transparent)}
+  `
+  const layer = document.createElement("div")
+  shadow.append(style, layer)
+  const { pathOf, labelOf } = createTargets()
+  let revision = 0
+  tool = createMoveTool({
+    layer,
+    pathOf: (el) => pathOf(el),
+    labelOf,
+    isPage: (el) => canvas.value!.contains(el) && el.matches("[data-move], .mm-copy > h1, .mm-copy > p"),
+    activate(el) {
+      const control = el.closest<HTMLElement>("a,button")
+      if (!control) return false
+      control.click()
+      return true
+    },
+    onChange({ rev }) {
+      if (rev === revision) return
+      revision = rev
+      edits.value = tool.changes().map((entry) => formatMoveChange(entry.change))
+    },
+  })
+  tool.start()
+})
+onBeforeUnmount(() => {
+  clearTimeout(feedbackTimer)
+  tool.stop()
+})
 </script>
 
 <template>
-  <section class="mm-hero">
-    <div class="mm-hero-copy">
+  <section
+    ref="canvas"
+    class="mm-canvas"
+    @pointermove.once="demo = false"
+    @pointerdown.capture="demo = false"
+    @focusin="demo = false"
+  >
+    <div class="mm-copy">
       <slot />
-
-      <div class="mm-hero-links">
-        <UButton to="/playground" color="primary" size="lg" trailing-icon="i-lucide-arrow-right">
-          Open the playground
-        </UButton>
-        <UButton to="/guide" color="neutral" variant="outline" size="lg">Read the guide</UButton>
+      <div class="mm-row" :class="{ 'mm-demo': demo }">
+        <a data-move href="/playground">{{ copy.playground }}<Icon name="lucide:arrow-right" /></a>
+        <a data-move href="/guide">{{ copy.guide }}</a>
+        <div v-if="demo" class="mm-box" aria-hidden="true">
+          <i v-for="corner in 4" :key="corner" />
+          <svg width="28" height="32" viewBox="0 0 28 32" fill="currentColor">
+            <path d="M2 2 25 18 14 19 9 29Z" stroke="white" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+        </div>
       </div>
+      <div class="mm-install">
+        <div class="mm-tabs" role="group" :aria-label="copy.packageManager">
+          <button
+            v-for="name in [...managers, 'agent']"
+            :key="name"
+            data-move
+            type="button"
+            :aria-pressed="manager === name"
+            @click="manager = name"
+          >
+            <Icon v-if="name === 'agent'" name="lucide:sparkles" />{{ name === "agent" ? copy.agent : name }}
+          </button>
+        </div>
+        <div class="mm-command">
+          <button data-move type="button" :aria-label="copy.copy" @click="write(command, 'install')">
+            <code>{{ command }}</code>
+            <Icon :name="feedback === 'install' ? 'lucide:check' : 'lucide:copy'" />
+          </button>
+        </div>
+      </div>
+      <div data-move class="mm-hint"><Icon name="lucide:mouse-pointer-2" />{{ copy.hint }}</div>
     </div>
-
-    <figure class="mm-live">
-      <figcaption>A sample page with movemode on. Drag something.</figcaption>
-      <!-- Sandboxed like a host's preview of a page it does not trust: the tool gets no origin and no clipboard. -->
-      <iframe src="/demo/index.html" title="A sample page you can rearrange" sandbox="allow-scripts" loading="lazy" />
-    </figure>
+    <div ref="overlay" class="mm-overlay" />
+    <Teleport to="body">
+      <div v-if="edits.length" class="mm-dock">
+        <button type="button" :aria-label="copy.undo" :title="copy.undo" @click="tool.undo()">
+          <Icon name="lucide:undo-2" />
+        </button>
+        <button type="button" @click="tool.reset()">{{ copy.reset }}</button>
+        <button type="button" @click="write([MOVE_GUIDE, ...edits].join('\n\n'), 'changes')">
+          <span>{{ edits.length }}</span>{{ feedback === "changes" ? copy.copied : copy.copyChanges }}
+        </button>
+      </div>
+      <div role="status" :class="feedback === 'error' ? 'mm-dock' : 'sr-only'">
+        {{ feedback === "error" ? copy.copyError : feedback ? copy.copied : "" }}
+      </div>
+    </Teleport>
   </section>
 </template>
 
 <style scoped>
-.mm-hero {
+.mm-canvas {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2.5rem;
-  align-items: center;
-  width: 100%;
-  max-width: 76rem;
-  margin-inline: auto;
-  padding: 2.5rem 1rem 3.5rem;
+  place-items: center;
+  min-height: calc(100svh - 9rem);
+  padding: clamp(2rem, 6vh, 5rem) 1rem 4rem;
+  --blue: oklch(0.61 0.21 255);
 }
-
-@media (min-width: 40rem) {
-  .mm-hero {
-    padding-inline: 1.5rem;
-  }
+.mm-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, color-mix(in oklab, var(--ui-text) 17%, transparent) 0.8px, transparent 1px)
+    center / 22px 22px;
+  mask-image: radial-gradient(ellipse, black, transparent 76%);
+  pointer-events: none;
 }
-
-@media (min-width: 64rem) {
-  .mm-hero {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    gap: 3.5rem;
-    padding-block: 4.5rem 4rem;
-  }
+.mm-overlay {
+  --hi: var(--blue);
+  --hi-fill: oklch(0.52 0.2 255);
+  --sf: var(--ui-bg);
+  --ink: var(--ui-text-highlighted);
+  --float: 0 0 0 1px var(--ui-border), 0 4px 16px #0002;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
 }
-
-.mm-hero-copy > :deep(h1) {
-  margin: 0;
-  color: var(--ui-text-highlighted);
-  font-size: clamp(2.5rem, 6vw, 3.75rem);
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  text-wrap: balance;
-}
-
-.mm-hero-copy > :deep(p) {
-  max-width: 60ch;
-  margin-top: 1.25rem;
-  color: var(--ui-text-muted);
-  font-size: 1.125rem;
-  text-wrap: pretty;
-}
-
-.mm-hero-links {
+.mm-copy {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 1.75rem;
+  align-items: center;
+  flex-direction: column;
+  width: min(100%, 53rem);
+  text-align: center;
 }
-
-/* One frame, drawn like the docs' code frames: a title bar over the page. */
-.mm-live {
-  overflow: hidden;
+.mm-copy :deep(h1) {
   margin: 0;
-  border: 1px solid var(--ui-border);
-  border-radius: calc(var(--ui-radius) * 2);
-  background: var(--ui-bg-muted);
+  font-size: clamp(2.25rem, 6.3vw, 4.7rem);
+  font-weight: 700;
+  letter-spacing: -0.06em;
+  line-height: 1;
+  text-wrap: balance;
+  color: var(--ui-text-highlighted);
 }
-
-.mm-live figcaption {
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--ui-border);
+.mm-copy :deep(p) {
+  margin: 1.35rem 0 0;
+  font-size: clamp(1rem, 1.6vw, 1.3rem);
+  max-width: 44ch;
+  line-height: 1.5;
+  text-wrap: balance;
   color: var(--ui-text-muted);
-  font-size: 0.8125rem;
 }
-
-.mm-live iframe {
-  display: block;
+.mm-row,
+.mm-tabs,
+.mm-dock,
+.mm-hint,
+.mm-command button,
+.mm-tabs button,
+.mm-dock button {
+  display: flex;
+  align-items: center;
+}
+.mm-row {
+  position: relative;
+  gap: 0.65rem;
+  margin: 2.1rem 0 3.2rem;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.mm-row a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--ui-text-highlighted);
+  background: var(--ui-bg);
+  padding: 0.7rem 1rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--ui-border-accented);
+  font-size: 0.94rem;
+  font-weight: 550;
+  line-height: 1.35;
+  text-decoration: none;
+}
+.mm-row a:first-child {
+  color: var(--ui-bg);
+  background: var(--ui-text-highlighted);
+  border-color: transparent;
+}
+.mm-install {
+  width: min(100%, 27rem);
+  min-width: 0;
+}
+.mm-tabs {
+  gap: 0.2rem;
+  margin-bottom: 0.45rem;
+  flex-wrap: wrap;
+}
+.mm-tabs button,
+.mm-dock button {
+  gap: 0.35rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.45rem;
+  font-size: 0.83rem;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+.mm-tabs [aria-pressed="true"],
+.mm-dock button:hover {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+.mm-command button {
+  justify-content: space-between;
+  gap: 0.75rem;
+  text-align: left;
   width: 100%;
-  height: min(34rem, 70vh);
-  border: 0;
-  /* The sample page is light in both color modes. */
-  background: #fff;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 0.7rem;
+  background: var(--ui-bg);
+  padding: 0.9rem 1rem;
+  cursor: copy;
+}
+.mm-command code {
+  padding: 0;
+  background: transparent;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.875rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mm-command span,
+.mm-hint span {
+  flex-shrink: 0;
+}
+.mm-hint {
+  margin-top: 1.75rem;
+  color: var(--ui-text-muted);
+  font-size: 0.85rem;
+  gap: 0.45rem;
+}
+.mm-dock {
+  position: fixed;
+  bottom: max(1.5rem, env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  z-index: 2147483200;
+  gap: 0.25rem;
+  padding: 0.32rem;
+  border-radius: 1rem;
+  background: var(--ui-bg);
+  box-shadow:
+    0 0 0 1px var(--ui-border-accented),
+    0 5px 20px #0002;
+  white-space: nowrap;
+}
+.mm-dock button:last-child {
+  color: var(--ui-bg);
+  background: var(--ui-text-highlighted);
+  border-radius: 0.7rem;
+}
+.mm-dock button:last-child span {
+  font-variant-numeric: tabular-nums;
+}
+.mm-box {
+  position: absolute;
+  inset: -9px;
+  pointer-events: none;
+  color: var(--blue);
+  border: 1.5px solid;
+  background: color-mix(in oklab, currentColor 7%, transparent);
+}
+.mm-box i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: var(--ui-bg);
+  border: 1px solid;
+  translate: -50% -50%;
+  left: 0;
+  top: 0;
+}
+.mm-box i:nth-child(even) {
+  left: 100%;
+}
+.mm-box i:nth-child(n + 3) {
+  top: 100%;
+}
+.mm-box svg {
+  position: absolute;
+  left: 100%;
+  top: 100%;
+  filter: drop-shadow(0 2px 3px #0003);
+  transform: translate(-5px, -5px);
+}
+@media (max-width: 430px) {
+  .mm-row a {
+    font-size: 0.82rem;
+    padding: 0.7rem 0.65rem;
+  }
+  .mm-tabs button {
+    font-size: 0.78rem;
+    padding: 0.5rem 0.35rem;
+  }
+  .mm-copy :deep(p) {
+    font-size: 1rem;
+  }
+  .mm-box svg {
+    width: 21px;
+  }
+  .mm-hint {
+    font-size: 0.78rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .mm-demo {
+    animation: slide 4.5s cubic-bezier(0.25, 0.72, 0.24, 1) 0.45s both;
+  }
+  .mm-box {
+    animation: box 4.5s ease 0.45s both;
+  }
+  .mm-box svg {
+    animation: cursor 4.5s ease 0.45s both;
+  }
+}
+@keyframes slide {
+  0%,
+  38%,
+  92%,
+  100% {
+    transform: none;
+  }
+  57%,
+  76% {
+    transform: translate(min(10vw, 6rem), 1.35rem);
+  }
+}
+@keyframes box {
+  0%,
+  9% {
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  30%,
+  86% {
+    opacity: 1;
+    width: calc(100% + 18px);
+    height: calc(100% + 18px);
+  }
+  92%,
+  100% {
+    opacity: 1;
+    width: calc(100% + 18px);
+    height: calc(100% + 18px);
+  }
+}
+@keyframes cursor {
+  0% {
+    transform: translate(-50px, -30px);
+  }
+  10%,
+  30% {
+    transform: none;
+  }
+  38%,
+  80% {
+    transform: translate(-48px, -32px);
+  }
+  100% {
+    transform: translate(-5px, -5px);
+  }
 }
 </style>

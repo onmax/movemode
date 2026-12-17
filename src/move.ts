@@ -11,6 +11,8 @@ export type MoveEvents = {
   say?: (text: string) => void
 }
 export type MoveEnv = MoveEvents & {
+  /** Handle a plain click on a page control. Return true to keep its normal action instead of selecting it. */
+  activate?: (element: Element) => boolean
   /** An element above the page, styled by `MOVE_CSS`, where the tool draws. */
   layer: HTMLElement
   /** A selector that finds the element again in the published page. */
@@ -47,7 +49,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   type Guide = { edge: MoveEdge; toEdge: MoveEdge; to: Element; at: number; from: number; till: number }
   type Spot = { dx: number; dy: number; aligned: Guide[]; over: Element | null }
-  type Op = { el: Element; kind: "move" | "shift" | "text" | "remove"; undo: () => void; redo: () => void }
+  type Op = {
+    batch?: symbol
+    el: Element
+    kind: "move" | "shift" | "text" | "remove"
+    undo: () => void
+    redo: () => void
+  }
 
   const doc = document
   const REPLACED =
@@ -102,9 +110,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let active = false
   let hovered: Element | null = null
   let selected: Element | null = null
+  let peers: Element[] = []
+  let marquee: { box: DOMRect; hits: Element[]; candidates: { el: Element; rect: DOMRect }[] } | null = null
+  let batch: symbol | undefined
   let press: { x: number; y: number; el: Element | null; under: Element | null; mouse: boolean } | null = null
   let drag: {
     el: Element
+    others: ReturnType<typeof lift>[]
     free: boolean
     forced: boolean
     deep: boolean
@@ -143,7 +155,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const classes = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : []
     return el.tagName.toLowerCase() + (el.id ? `#${el.id}` : "") + classes.map((name) => `.${name}`).join("")
   }
-  const movable = (el: Element | null): el is Element => !!el && el !== doc.body && el !== doc.documentElement
+  const movable = (el: Element | null): el is Element =>
+    !!el && el !== doc.body && el !== doc.documentElement && env.isPage(el)
   const editable = (el: Element) =>
     !/^(img|svg|video|canvas|picture|iframe|input|textarea|select)$/i.test(el.tagName) &&
     ownsText(el) &&
@@ -165,23 +178,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return [x, y]
   }
 
+  const inlineText = (el: Element) => !REPLACED.test(el.tagName) && getComputedStyle(el).display === "inline"
   function pick(x: number, y: number, skip?: Element) {
     let el = doc.elementsFromPoint(x, y).find((hit) => env.isPage(hit) && !skip?.contains(hit)) ?? null
     if (!movable(el)) return null
     el = el.closest("svg") ?? el
-    while (
-      el.parentElement &&
-      el.parentElement !== doc.body &&
-      !REPLACED.test(el.tagName) &&
-      getComputedStyle(el).display === "inline" &&
-      ownsText(el.parentElement)
-    )
+    while (el.parentElement && el.parentElement !== doc.body && inlineText(el) && ownsText(el.parentElement))
       el = el.parentElement
     return el
   }
 
   function accepts(parent: Element, el: Element) {
-    if (parent === doc.documentElement || parent === el || el.contains(parent)) return false
+    if (!env.isPage(parent) || parent === doc.documentElement || parent === el || el.contains(parent)) return false
     const tag = el.tagName,
       into = parent.tagName
     if (tag === "LI") return /^(UL|OL|MENU)$/.test(into)
@@ -260,7 +268,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       node = node.parentElement
     )
       chain.push(node)
-    const home = !deep && chain.find((node) => node === el.parentElement || (accepts(node, el) && alike(node, el)))
+    const home =
+      !deep &&
+      chain.find((node) => env.isPage(node) && (node === el.parentElement || (accepts(node, el) && alike(node, el))))
     if (home) return among(home, el, x, y)
     for (const node of chain) {
       const box = node.getBoundingClientRect()
@@ -285,7 +295,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   ) {
     const pool = new Map<Element, boolean>()
     const add = (node: Element, deep: number, home: boolean) => {
-      if (pool.size >= 200 || node === el || pool.has(node) || !env.isPage(node) || !shown(node)) return
+      if (
+        pool.size >= 200 ||
+        peers.includes(node) ||
+        node === el ||
+        pool.has(node) ||
+        !env.isPage(node) ||
+        !shown(node)
+      )
+        return
       pool.set(node, home)
       if (deep) for (const kid of node.children) add(kid, deep - 1, home)
     }
@@ -344,8 +362,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     else parent.insertBefore(el, before)
   }
   function commit(op: Op) {
+    op.batch = batch
     done.push(op)
     undone.length = 0
+    if (batch) return
+    rev++
+    changed()
+  }
+  function together(elements: Element[], action: (el: Element) => void) {
+    batch = Symbol()
+    for (const member of elements) action(member)
+    batch = undefined
     rev++
     changed()
   }
@@ -531,8 +558,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     fx.replaceChildren()
     if (hovered && !hovered.isConnected) hovered = null
     if (selected && (!selected.isConnected || removed.has(selected))) selected = null
-    bar.hidden = !selected || !!drag || !!editing
+    peers = selected ? peers.filter((el) => el.isConnected && !removed.has(el)) : []
+    bar.hidden = !selected || !!drag || !!editing || !!marquee || peers.length > 0
     if (!active) return
+    if (marquee) {
+      const { box, hits } = marquee
+      drawBox("mv-marquee", box.x, box.y, box.width, box.height)
+      for (const el of hits) outline(el, "mv-sel")
+      return
+    }
+    for (const el of peers) outline(el, "mv-sel")
     if (editing) return void outline(editing.el, "mv-editing")
     if (drag) {
       drawBox("mv-origin", drag.origin.x - scrollX, drag.origin.y - scrollY, drag.origin.w, drag.origin.h)
@@ -559,13 +594,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
       return
     }
-    if (hovered && hovered !== selected) {
+    if (hovered && hovered !== selected && !peers.includes(hovered)) {
       const r = outline(hovered, "mv-hover")
       drawTag(nameOf(hovered), r.left, r.top - 20 < 2 ? r.top + 2 : r.top - 20)
     }
     if (glides.size) redraw()
     if (!selected) return
     const r = outline(selected, "mv-sel")
+    if (peers.length) {
+      drawTag(String(peers.length + 1), r.left, r.top - 22)
+      return
+    }
     const parent = selected.parentElement
     const kids = parent ? flowChildren(parent) : [],
       at = kids.indexOf(selected)
@@ -594,12 +633,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function select(el: Element | null) {
     editing?.finish(true)
+    peers = []
     selected = el
     el?.scrollIntoView({ block: "nearest", inline: "nearest" })
     changed()
   }
 
-  function beginDrag(el: Element, x: number, y: number) {
+  function lift(el: Element) {
     const style = styleOf(el)
     const kept = ["translate", "transition", "pointer-events", "z-index", "position", "opacity", "will-change"].map(
       (name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const,
@@ -612,27 +652,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     style.setProperty("will-change", "translate")
     if (getComputedStyle(el).position === "static") style.setProperty("position", "relative")
     style.setProperty("z-index", "2147483000")
-    selected = el
-    hovered = null
-    surface.dataset.drag = ""
-    drag = {
+    return {
       el,
-      free: false,
-      forced: false,
-      deep: false,
-      straight: false,
-      line: null,
+      base,
       origin,
       opacity: style.getPropertyValue("opacity"),
-      guides: [],
-      base,
-      startX: x + scrollX,
-      startY: y + scrollY,
-      x,
-      y,
-      dx: 0,
-      dy: 0,
-      slot: null,
       restore: () => {
         for (const [name, value, priority] of kept) {
           if (name === "transition") continue
@@ -645,12 +669,35 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         else style.removeProperty("transition")
       },
     }
+  }
+  function beginDrag(el: Element, x: number, y: number) {
+    if (el !== selected) peers = []
+    selected = el
+    hovered = null
+    surface.dataset.drag = ""
+    drag = {
+      ...lift(el),
+      others: peers.map(lift),
+      free: false,
+      forced: false,
+      deep: false,
+      straight: false,
+      line: null,
+      guides: [],
+      startX: x + scrollX,
+      startY: y + scrollY,
+      x,
+      y,
+      dx: 0,
+      dy: 0,
+      slot: null,
+    }
     scroller = requestAnimationFrame(autoScroll)
   }
   function holdKeys(e: PointerEvent | KeyboardEvent) {
     if (!drag) return
     drag.deep = e.metaKey || e.ctrlKey
-    drag.forced = e.altKey || outOfFlow(drag.el)
+    drag.forced = peers.length > 0 || e.altKey || outOfFlow(drag.el)
     drag.straight = e.shiftKey
   }
   function updateDrag(pointerX: number, pointerY: number) {
@@ -682,6 +729,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (drag.dy && snap.y) drag.dy += Math.round(snap.y.by)
       drag.guides = [drag.dx ? snap.x : null, drag.dy ? snap.y : null].flatMap((guide) => (guide ? [guide] : []))
     }
+    for (const { el, base } of drag.others) styleOf(el).translate = `${base[0] + drag.dx}px ${base[1] + drag.dy}px`
     const style = styleOf(drag.el)
     style.translate = `${drag.base[0] + drag.dx}px ${drag.base[1] + drag.dy}px`
     if (drag.free) style.setProperty("opacity", drag.opacity)
@@ -709,18 +757,27 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function endDrag(keep: boolean) {
     if (!drag) return
-    const { el, free, slot, dx, dy, guides, restore } = drag
+    const { el, free, slot, dx, dy, guides, restore, others } = drag
     cancelAnimationFrame(scroller)
     const left = el.getBoundingClientRect()
-    const holder = el.parentElement?.getBoundingClientRect()
-    const cx = left.left + left.width / 2,
-      cy = left.top + left.height / 2
-    const out = !!holder && (cx < holder.left || cx > holder.right || cy < holder.top || cy > holder.bottom)
-    const over = keep && free && out ? pick(cx, cy, el) : null
+    const members = [el, ...others.map((other) => other.el)]
+    const over = new Map<Element, Element | null>()
+    if (keep && free) {
+      for (const member of members) {
+        const rect = member.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        const y = rect.top + rect.height / 2
+        if (member.parentElement && !within(member.parentElement, x, y)) over.set(member, pick(x, y, member))
+      }
+    }
     drag = null
     delete surface.dataset.drag
     restore()
-    if (keep && free) shiftBy(el, dx, dy, { aligned: guides, over })
+    for (const other of others) other.restore()
+    const place = (member: Element) =>
+      shiftBy(member, dx, dy, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
+    if (keep && free && others.length && (dx || dy)) together(members, place)
+    else if (keep && free) place(el)
     else if (keep && slot) moveTo(el, slot, true, left)
     else settle(new Map([[el, left]]))
     changed()
@@ -730,11 +787,58 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const r = el.getBoundingClientRect()
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
   }
+  const blank = (el: Element) =>
+    el.children.length > 0 && !ownsText(el) && !REPLACED.test(el.tagName) && !el.matches("a,[role=button]")
+  function choose(items: Element[]) {
+    selected = items[0] ?? null
+    peers = items.slice(1)
+    hovered = null
+    changed()
+  }
+  function boxSelect(x: number, y: number) {
+    if (!press) return
+    const box = new DOMRect(Math.min(x, press.x), Math.min(y, press.y), Math.abs(x - press.x), Math.abs(y - press.y))
+    // Snapshot once per gesture. Document order lets a fully enclosed group claim its descendants.
+    const candidates =
+      marquee?.candidates ??
+      Array.from(doc.body.querySelectorAll("*")).flatMap((el) => {
+        if (
+          !env.isPage(el) ||
+          inlineText(el) ||
+          !el.checkVisibility({ visibilityProperty: true }) ||
+          (el.closest("svg") && el.tagName !== "svg")
+        )
+          return []
+        const rect = el.getBoundingClientRect()
+        return rect.width &&
+          rect.height &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.left < innerWidth &&
+          rect.top < innerHeight
+          ? [{ el, rect }]
+          : []
+      })
+    const hits: Element[] = []
+    for (const { el, rect } of candidates) {
+      if (
+        rect.left >= box.left &&
+        rect.top >= box.top &&
+        rect.right <= box.right &&
+        rect.bottom <= box.bottom &&
+        !hits.at(-1)?.contains(el)
+      )
+        hits.push(el)
+    }
+    marquee = { box, candidates, hits }
+    redraw()
+  }
   surface.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || busy) return
     if (editing) return editing.finish(true)
     const under = pick(e.clientX, e.clientY)
-    const el = selected && within(selected, e.clientX, e.clientY) ? selected : under
+    const inside = selected && [selected, ...peers].some((item) => within(item, e.clientX, e.clientY))
+    const el = inside ? selected : under && !blank(under) ? under : null
     press = { x: e.clientX, y: e.clientY, el, under, mouse: e.pointerType !== "touch" }
     if (press.mouse) surface.setPointerCapture(e.pointerId)
   })
@@ -743,13 +847,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       holdKeys(e)
       return updateDrag(e.clientX, e.clientY)
     }
-    if (press?.el && press.mouse && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) {
+    if (press?.mouse && (marquee || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4)) {
+      if (!press.el) return boxSelect(e.clientX, e.clientY)
       beginDrag(press.el, press.x, press.y)
       holdKeys(e)
       return updateDrag(e.clientX, e.clientY)
     }
     if (press) return
-    const over = pick(e.clientX, e.clientY)
+    const hit = pick(e.clientX, e.clientY)
+    const over = hit && !blank(hit) ? hit : null
+    surface.style.cursor = over ? "grab" : "crosshair"
     if (over !== hovered) {
       hovered = over
       redraw()
@@ -760,14 +867,27 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     press = null
     if (drag) return endDrag(true)
     if (!was) return
+    if (marquee) {
+      const { hits } = marquee
+      marquee = null
+      return choose(hits)
+    }
+    const item = was.under
+    if (item && e.shiftKey) {
+      const items = selected ? [selected, ...peers] : []
+      const rest = items.filter((other) => !other.contains(item) && !item.contains(other))
+      return choose(items.includes(item) ? rest : [...rest, item])
+    }
+    if (item && env.activate?.(item)) return choose([])
     const again = was.under && lastClick.el === was.under && e.timeStamp - lastClick.at < 400
     lastClick = { el: was.under, at: e.timeStamp }
     if (again && was.under && editable(was.under)) return editText(was.under)
     select(was.under)
   })
   surface.addEventListener("pointercancel", () => {
-    press = null
+    press = marquee = null
     endDrag(false)
+    redraw()
   })
   surface.addEventListener("pointerleave", () => {
     if (press || drag) return
@@ -802,6 +922,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const mod = e.metaKey || e.ctrlKey
     let used = true
     if (e.key === "Escape") {
+      press = marquee = null
+      redraw()
       if (drag) endDrag(false)
       else if (selected) select(null)
       else env.onLeave?.()
@@ -813,9 +935,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
       const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
       const by = e.shiftKey ? 10 : 1
-      if (e.altKey || outOfFlow(selected)) shiftBy(selected, dx * by, dy * by)
+      if (peers.length) together([selected, ...peers], (item) => shiftBy(item, dx * by, dy * by))
+      else if (e.altKey || outOfFlow(selected)) shiftBy(selected, dx * by, dy * by)
       else step(selected, dx + dy < 0 ? -1 : 1)
-    } else if (e.key === "Enter" && !onButton) {
+    } else if (peers.length) used = false
+    else if (e.key === "Enter" && !onButton) {
       if (e.shiftKey) acts.parent!(selected)
       else if (editable(selected)) editText(selected)
       else if (child(selected)) select(child(selected))
@@ -834,22 +958,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     updateDrag(drag.x, drag.y)
   }
 
-  function undo() {
-    const op = done.pop()
-    if (!op) return
-    op.undo()
-    undone.push(op)
+  function historyChanged() {
     rev++
-    changed()
+    if (!selected || !peers.length) return changed()
+    const members = new Set([selected, ...peers])
+    choose(
+      [...members].filter((el) => {
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) if (members.has(parent)) return false
+        return el.isConnected && !removed.has(el)
+      }),
+    )
   }
-  function redo() {
-    const op = undone.pop()
-    if (!op) return
-    op.redo()
-    done.push(op)
-    rev++
-    changed()
+  function replay(source: Op[], destination: Op[], action: "undo" | "redo") {
+    if (!source.length || drag || marquee) return
+    let op: Op
+    do {
+      op = source.pop()!
+      op[action]()
+      destination.push(op)
+    } while (op.batch && source.at(-1)?.batch === op.batch)
+    historyChanged()
   }
+  const undo = () => replay(done, undone, "undo")
+  const redo = () => replay(undone, done, "redo")
   const touched = () => Array.from(new Set(done.map((op) => op.el)))
   function layoutOf(parent: Element) {
     const style = getComputedStyle(parent)
@@ -1005,13 +1136,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       op.redo()
       done.push(op)
     }
-    rev++
-    changed()
+    historyChanged()
   }
   function reset() {
+    press = marquee = null
+    endDrag(false)
     editing?.finish(false)
     for (const op of done.toReversed()) op.undo()
     done.length = undone.length = 0
+    peers = []
     selected = hovered = null
     rev++
     changed()
@@ -1021,6 +1154,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function start() {
     if (active) return
     active = true
+    bar.hidden = true
     env.layer.append(root)
     addEventListener("keydown", onKey, true)
     addEventListener("keydown", onHold, true)
@@ -1034,7 +1168,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     editing?.finish(true)
     endDrag(false)
     active = false
-    press = hovered = selected = null
+    peers = []
+    marquee = press = hovered = selected = null
     removeEventListener("keydown", onKey, true)
     removeEventListener("keydown", onHold, true)
     removeEventListener("keyup", onHold, true)
@@ -1050,9 +1185,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 /** Reads --hi, --hi-fill, --sf, --ink, --float and, if set, --guide from the shadow root that holds the layer. */
 export const MOVE_CSS: string =
   ".mv{position:fixed;inset:0;pointer-events:none;font:500 11px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
-  ".mv-surface{position:fixed;inset:0;pointer-events:auto;cursor:default;user-select:none;touch-action:pan-x pan-y pinch-zoom}.mv-surface[data-drag]{cursor:grabbing;touch-action:none}" +
+  ".mv-surface{position:fixed;inset:0;pointer-events:auto;cursor:default;user-select:none;touch-action:pan-x pan-y pinch-zoom}.mv-surface[data-drag]{cursor:grabbing!important;touch-action:none}" +
   ".mv-fx>*{position:fixed;box-sizing:border-box;pointer-events:none}" +
-  ".mv-hover{outline:1.5px solid var(--hi);outline-offset:-.75px}.mv-sel{outline:2px solid var(--hi);outline-offset:-1px}.mv-editing{outline:2px solid var(--hi);outline-offset:3px;border-radius:2px}" +
+  ".mv-marquee{border:1px solid var(--hi);background:color-mix(in oklab,var(--hi) 12%,transparent)}.mv-hover{outline:1.5px solid var(--hi);outline-offset:-.75px}.mv-sel{outline:2px solid var(--hi);outline-offset:-1px}.mv-editing{outline:2px solid var(--hi);outline-offset:3px;border-radius:2px}" +
   ".mv-origin{border:1.5px dashed color-mix(in oklab,var(--hi) 70%,transparent);border-radius:3px;background:color-mix(in oklab,var(--hi) 7%,transparent)}" +
   ".mv-into{outline:1.5px dashed var(--hi);outline-offset:2px;border-radius:3px;background:color-mix(in oklab,var(--hi) 5%,transparent)}" +
   ".mv-line{border-radius:2px;background:var(--hi);box-shadow:0 0 0 1.5px var(--sf)}" +

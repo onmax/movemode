@@ -314,3 +314,116 @@ test("Shift keeps a drag in a straight line and snaps from further away", async 
     assert.deepEqual(await ids("#row > div"), ["b", "c", "a"])
   })
 })
+
+test("draw a box from row padding, then drag either member and undo both together", async () => {
+  await withFrame(async ({ page, drag, changes, read, ids }) => {
+    await drag({ x: 224, y: 76 }, { x: 4, y: 4 })
+    assert.deepEqual(await changes(), [])
+    await drag({ x: 169, y: 40 }, { x: 235, y: 143 })
+    const moved = await changes()
+    assert.deepEqual(
+      moved.map((c) => c.target.selector),
+      ["#a", "#b"],
+    )
+    assert.ok(moved[0].shift.dy > 90)
+    assert.equal(moved[0].shift.dx, moved[1].shift.dx)
+    assert.equal(moved[0].shift.dy, moved[1].shift.dy)
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+    await page.keyboard.press("Control+z")
+    assert.deepEqual(await changes(), [])
+    await page.keyboard.press("Control+Shift+z")
+    assert.deepEqual(await changes(), moved)
+    await read(() => window.tool.revert(document.querySelector("#a")))
+    assert.deepEqual(
+      (await changes()).map((c) => c.target.selector),
+      ["#b"],
+    )
+    await read(() => window.tool.reset())
+    assert.deepEqual(await changes(), [])
+  })
+})
+
+test("Shift toggles members, an ancestor replaces its children, and Escape cancels a box", async () => {
+  await withFrame(async ({ page, changes, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.down("Shift")
+    await page.mouse.click(C.x, C.y)
+    await page.mouse.click(A.x, A.y)
+    // Let the toolbar move from below A (over P1) to below C before clicking P1.
+    await read(() => new Promise(requestAnimationFrame))
+    await page.mouse.click(P1.x, P1.y)
+    await page.keyboard.up("Shift")
+    await page.keyboard.press("ArrowRight")
+    assert.deepEqual(
+      (await changes()).map((c) => c.target.selector),
+      ["#c", "#p1"],
+    )
+    await page.keyboard.press("Control+z")
+    await page.keyboard.down("Shift")
+    await page.mouse.click(600, 60)
+    await page.keyboard.up("Shift")
+    await page.keyboard.press("ArrowRight")
+    assert.deepEqual(
+      (await changes()).map((c) => c.target.selector),
+      ["#p1", "#row"],
+    )
+    await read(() => window.tool.reset())
+    await page.mouse.move(4, 4)
+    await page.mouse.down()
+    await page.mouse.move(345, 79)
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await page.keyboard.press("ArrowRight")
+    assert.deepEqual(await changes(), [])
+  })
+})
+
+test("a marquee skips inline text when its paragraph is only partly enclosed", async () => {
+  await withFrame(
+    async ({ page, drag, changes }) => {
+      await drag({ x: 4, y: 4 }, { x: 224, y: 123 })
+      await page.keyboard.press("ArrowRight")
+      assert.deepEqual(
+        (await changes()).map((c) => c.target.selector),
+        ["#a", "#b"],
+      )
+    },
+    PAGE.replace(">One<", ">One <strong>word</strong><"),
+  )
+})
+
+test("each member reports what it lands over and clears it on the next drop", async () => {
+  await withFrame(async ({ drag, changes }) => {
+    await drag({ x: 4, y: 4 }, { x: 224, y: 76 })
+    await drag(A, { x: 60, y: 105 })
+    assert.deepEqual(
+      (await changes()).map((c) => c.shift.over?.selector),
+      ["#p1", "#p1"],
+    )
+    await drag({ x: 60, y: 105 }, { x: 460, y: 110 })
+    assert.deepEqual(
+      (await changes()).map((c) => c.shift.over),
+      [undefined, undefined],
+    )
+  })
+})
+
+test("undo and revert keep only the selected parent when its child returns", async () => {
+  await withFrame(async ({ page, drag, read, changes }) => {
+    await drag(A, { x: P1.x, y: P1.y + 14 })
+    for (const action of ["undo", "revert"]) {
+      await page.keyboard.down("Shift")
+      await page.mouse.click(600, 60)
+      await page.keyboard.up("Shift")
+      if (action === "undo") await page.keyboard.press("Control+z")
+      else await read(() => window.tool.revert(document.querySelector("#a")))
+      await page.keyboard.press("Alt+ArrowRight")
+      assert.deepEqual(
+        (await changes()).map((c) => c.target.selector),
+        ["#row"],
+      )
+      await read(() => window.tool.reset())
+      if (action === "undo") await drag(A, { x: P1.x, y: P1.y + 14 })
+    }
+  })
+})

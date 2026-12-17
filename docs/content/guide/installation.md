@@ -1,25 +1,25 @@
 ---
 title: Installation
-description: Install movemode, mount it on a page, turn it on, and read what the reviewer changed.
+description: Install movemode, mount it on a page, and read changes for a coding agent.
 navigation:
   order: 2
 icon: i-lucide-download
 ---
 
-Install `movemode` on a page you control.
+Add `movemode` to a page you control.
 
 ```sh pm
-pnpm add movemode
+pnpm add ../movemode
 ```
 
 - ESM only.
-- The package is at 0.x, so the API can still change.
+- Pre-release (`0.x`): `movemode` on npm is still an empty placeholder, so build and link from a local checkout until the first release. The API can still change.
 - `movemode` runs in the browser with no runtime dependencies.
-- `movemode/change` runs on Node 22.12+ with no DOM and depends only on `valibot`.
+- `movemode/change` runs on Node 22.12+ without a DOM and depends only on `valibot`.
 
 ## Mount the tool
 
-`mountMove` appends `<move-mode>` with its own shadow root and returns the tool. The tool is off until you call `start()`.
+`mountMove` appends `<move-mode>` with its own shadow root and stays off until you call `start()`.
 
 ```ts [review.ts]
 import { mountMove } from "movemode"
@@ -34,11 +34,11 @@ const tool = mountMove({
 document.querySelector("#move")?.addEventListener("click", () => tool.start())
 ```
 
-While on, clicks select elements instead of firing page links and buttons. `stop()` turns it off and keeps edits on the page; `unmount()` stops it and removes `<move-mode>`.
+While on, clicks select elements instead of firing page links and buttons. `stop()` turns it off while keeping edits on the page; `unmount()` stops it and removes `<move-mode>`.
 
 ## Track state
 
-`onChange` runs on every selection and edit. Compare `state.rev` to call `tool.changes()` only when the page changes.
+`onChange` fires on every selection and edit. Check `state.rev` so you only call `tool.changes()` when the page changed.
 
 ```ts [review.ts]
 import { mountMove, type MoveState } from "movemode"
@@ -66,7 +66,7 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`changes()` returns one `{ change, element }` per edited element. Send `change` to a server, or pass `element` to `tool.revert()` or `tool.select()`. Prepend `MOVE_GUIDE` once before the list. See [Changes](/guide/changes).
+`changes()` returns one `{ change, element }` per edited element. Send `change` to a server, or pass `element` to `tool.revert()` or `tool.select()`. Prepend `MOVE_GUIDE` once. See [Changes](/guide/changes).
 
 ## Colors
 
