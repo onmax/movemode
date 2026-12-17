@@ -1154,6 +1154,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function start() {
     if (active) return
     active = true
+    bar.hidden = true
     env.layer.append(root)
     addEventListener("keydown", onKey, true)
     addEventListener("keydown", onHold, true)

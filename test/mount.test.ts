@@ -34,10 +34,13 @@ async function withPage(body: string, run: (page: Page) => Promise<void>) {
 
 test("mountMove works on a plain page, skips what it is told to ignore, and leaves nothing behind", async () => {
   await withPage(`<main><p id="one">One</p><p id="two">Two</p></main><aside>Mine</aside>`, async (page) => {
-    await page.evaluate(() => {
+    const firstHit = await page.evaluate(() => {
       window.tool = window.movemode.mountMove({ ignore: (element) => !!element.closest("aside") })
       window.tool.start()
+      // Hit-test before the first animation frame can hide the empty toolbar.
+      return document.querySelector("move-mode")!.shadowRoot!.elementFromPoint(20, 20)?.className
     })
+    assert.equal(firstHit, "mv-surface")
     await page.mouse.click(20, 90)
     await page.keyboard.press("Backspace")
     assert.equal(await page.evaluate(() => window.tool.changes().length), 0)
