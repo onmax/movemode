@@ -1,6 +1,17 @@
-# movemode
+<h1>
+  <img src="./.github/assets/banner.svg" alt="movemode: move it on the page, the agent gets the change" width="100%">
+</h1>
+
+[![npm version](https://comark-ui.onmax.me/badge.svg?source=npm-version&package=movemode&label=movemode&icon=npm)](https://www.npmjs.com/package/movemode)
+[![npm downloads](https://comark-ui.onmax.me/badge.svg?source=npm-downloads&package=movemode&period=month&icon=npm)](https://www.npmjs.com/package/movemode)
+[![CI](https://comark-ui.onmax.me/badge.svg?source=github-actions&repository=onmax%2Fmovemode&workflow=ci.yml&icon=github)](https://github.com/onmax/movemode/actions/workflows/ci.yml)
+[![license: MIT](https://comark-ui.onmax.me/badge.svg?label=license&value=MIT)](./LICENSE)
+
+[![docs](https://comark-ui.onmax.me/badge.svg?label=docs&value=movemode.onmax.me)](https://movemode.onmax.me)
 
 Move, edit, and delete elements on a rendered page, and get plain text a coding agent can apply to the source.
+
+[Docs](https://movemode.onmax.me) · [Get started](https://movemode.onmax.me/guide/installation) · [Gestures](https://movemode.onmax.me/guide/gestures) · [Changes](https://movemode.onmax.me/guide/changes) · [API](https://movemode.onmax.me/reference/api) · [Playground](https://movemode.onmax.me/playground)
 
 Nothing is saved to the source. When a reviewer drags a button to the right edge of its row, your app gets a validated object and these lines:
 
@@ -10,7 +21,7 @@ Placed freely: aligned its right edge with the right edge of the element that ho
 Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 ```
 
-There is no release yet. `movemode` on npm is an empty placeholder, and the API can still change. The docs and a playground are at [movemode.onmax.me](https://movemode.onmax.me).
+There is no release yet. `movemode` on npm is an empty placeholder, and the API can still change.
 
 ## Use
 

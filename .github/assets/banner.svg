@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t">
+<title id="t">movemode: move it on the page, the agent gets the change</title>
+<defs>
+<pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#fff" fill-opacity=".07"/></pattern>
+<linearGradient id="fade" x1="0" x2="1"><stop offset=".35" stop-color="#0a0a0a"/><stop offset="1" stop-color="#0a0a0a" stop-opacity="0"/></linearGradient>
+<clipPath id="frame"><rect width="1280" height="400" rx="24"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+<rect width="1280" height="400" fill="#0a0a0a"/>
+<rect width="1280" height="400" fill="url(#dots)"/>
+<rect width="700" height="400" fill="url(#fade)"/>
+<g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<text x="68" y="166" font-size="92" font-weight="700" letter-spacing="-4"><tspan fill="#fafafa">move</tspan><tspan fill="#737373">mode</tspan></text>
+<text x="72" y="222" font-size="28" fill="#a3a3a3">Move it on the page.</text>
+<text x="72" y="260" font-size="28" fill="#fafafa" font-weight="600">The agent gets the change.</text>
+</g>
+<text x="72" y="318" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#737373">reorder · place freely · edit text · delete</text>
+<g>
+<rect x="704" y="44" width="504" height="312" rx="12" fill="#111" stroke="#262626"/>
+<path d="M704 82h504" stroke="#262626"/>
+<circle cx="726" cy="63" r="4.5" fill="#2e2e2e"/><circle cx="742" cy="63" r="4.5" fill="#2e2e2e"/><circle cx="758" cy="63" r="4.5" fill="#2e2e2e"/>
+<text x="784" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#737373">your page</text>
+<rect x="732" y="106" width="250" height="16" rx="3" fill="#d4d4d4"/>
+<rect x="732" y="134" width="340" height="8" rx="3" fill="#2e2e2e"/>
+<rect x="732" y="150" width="280" height="8" rx="3" fill="#2e2e2e"/>
+<g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" text-anchor="middle">
+<rect x="732" y="184" width="96" height="34" rx="5" fill="#fafafa"/>
+<text x="780" y="206" fill="#171717">Start free</text>
+<rect x="840.75" y="184.75" width="150.5" height="32.5" rx="3" fill="#2885ef" fill-opacity=".07" stroke="#2885ef" stroke-opacity=".7" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="1028" y="184" width="152" height="34" rx="5" fill="#171717" stroke="#2e2e2e"/>
+<text x="1104" y="206" fill="#e5e5e5">See a sample report</text>
+</g>
+<path d="M1180.5 166v70" stroke="#e5398c"/>
+<rect x="1028" y="184" width="152" height="34" fill="none" stroke="#2885ef" stroke-width="2"/>
+<rect x="1027" y="160" width="66" height="18" rx="4" fill="#0a72da"/>
+<text x="1060" y="173" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="500" fill="#fff">163 × 36</text>
+<path d="M1152 211l0 19 5-4.6 3.6 8.2 3-1.3-3.6-8.1 6.8-.4z" fill="#fafafa" stroke="#0a0a0a" stroke-width="1.2" stroke-linejoin="round"/>
+<rect x="720" y="246" width="472" height="92" rx="8" fill="#0c0c0c" stroke="#262626"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#a3a3a3">
+<text x="736" y="272"><tspan fill="#fafafa">Element:</tspan> a "See a sample report"</text>
+<text x="736" y="295"><tspan fill="#fafafa">Placed freely:</tspan> aligned its right edge with the</text>
+<text x="736" y="317">right edge of the element that holds it.</text>
+</g>
+</g>
+</g>
+</svg>
