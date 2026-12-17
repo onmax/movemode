@@ -1,6 +1,10 @@
-# putthere
+# movemode
 
 - `createMoveTool` and `createTargets` must name nothing outside their own bodies. Hosts embed them with `toString()` in a frame they can only send text to, so a helper moved to module scope breaks them there and nowhere else. `test/move.test.mjs` runs the built functions that way.
-- Tests import `putthere`, which is `dist`. Run `pnpm test`, which builds first. A bare `vitest run` tests the previous build.
-- `src/index.ts` has no runtime dependency. The schema and the sentences an agent reads live in `putthere/change`, which runs without a DOM and uses valibot.
+- Tests import `movemode`, which is `dist`. Run `pnpm test`, which builds first. A bare `vitest run` tests the previous build.
+- `src/index.ts` has no runtime dependency. The schema and the sentences an agent reads live in `movemode/change`, which runs without a DOM and uses valibot.
 - `targets.ts` started as `createCommentTargets` in vite-hub/vitehub. Saved comments hold its selectors and labels, so a change to what `pathOf` or `labelOf` returns is a breaking change.
+- Tests run with reduced motion, so nothing glides. A test of what happens during a drop's animation passes `"no-preference"` to `withFrame`.
+- `docs/` is a ViteHub Docs site. Its playground loads `demo/dist/demo.iife.js` from `/demo`, and `pnpm demo` and the playground share one sample page, `docs/examples/landing/index.html`. `pnpm docs:build` runs `pnpm demo` first.
+- The change texts in the README and in `docs/content` are copied from that sample page at 1280px wide. Copy them again when `formatMoveChange` or the page changes: a text written by hand soon says something the tool does not.
+- `docs/package.json` lists `nitro` because the prerender build imports it from `docs/`, where pnpm only puts direct dependencies. Keep it on the version Nuxt uses.

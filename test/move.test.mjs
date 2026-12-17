@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { chromium } from "playwright"
-import { createMoveTool, createTargets, MOVE_CSS } from "putthere"
-import { formatMoveChange, MoveChangeSchema } from "putthere/change"
+import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
+import { formatMoveChange, MoveChangeSchema } from "movemode/change"
 import * as v from "valibot"
 import { test } from "vitest"
 
@@ -32,14 +32,15 @@ window.tool = (${createMoveTool.toString()})({
   pathOf: (element) => targets.pathOf(element),
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
+  onChange: () => window.onMoveChange?.(),
 });
 tool.start();
 </script>`
 
-async function withFrame(run, html = PAGE) {
+async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
   const browser = await chromium.launch()
   try {
-    const context = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: "reduce" })
+    const context = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion })
     const doc = html.replace("</body>", `${TOOL}</body>`)
     await context.route("**/*", (route) =>
       route.fulfill({
@@ -89,6 +90,26 @@ test("a drag reorders an element among its siblings and says where it was", asyn
     assert.deepEqual(change.box, { before: { x: 10, y: 10, w: 100, h: 60 }, after: { x: 230, y: 10, w: 100, h: 60 } })
     assert.ok(v.safeParse(MoveChangeSchema, change).success)
   })
+})
+
+test("a change read while the drop still glides into place has the box of where it lands", async () => {
+  await withFrame(
+    async ({ drag, read }) => {
+      await read(() => {
+        window.onMoveChange = () => {
+          const [{ change }] = window.tool.changes()
+          window.seen = { box: change.box, gliding: document.getAnimations().some((it) => it.playState === "running") }
+        }
+      })
+      await drag(A, { x: C.x + 30, y: C.y })
+      assert.deepEqual(await read(() => window.seen), {
+        box: { before: { x: 10, y: 10, w: 100, h: 60 }, after: { x: 230, y: 10, w: 100, h: 60 } },
+        gliding: true,
+      })
+    },
+    PAGE,
+    "no-preference",
+  )
 })
 
 test("keys, another container, text, a nudge and a delete each become one change", async () => {

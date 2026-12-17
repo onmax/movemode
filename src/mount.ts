@@ -11,7 +11,7 @@ const COLORS =
 
 /** Put the tool on the current page, in a shadow root of its own. Call `start()` to turn it on. */
 export function mountMove({ ignore, ...events }: MountOptions = {}): MoveTool & { unmount: () => void } {
-  const host = document.createElement("put-there")
+  const host = document.createElement("move-mode")
   const shadow = host.attachShadow({ mode: "open" })
   shadow.innerHTML = `<style>${COLORS}${MOVE_CSS}</style><div></div>`
   document.documentElement.append(host)

@@ -1,4 +1,4 @@
-import { domToCanvas } from "modern-screenshot"
+import { createContext, domToCanvas } from "modern-screenshot"
 import * as v from "valibot"
 import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal, type MoveChange } from "../src/change.ts"
 import { createMoveTool, createTargets, MOVE_CSS, type MoveEntry, type MoveState } from "../src/index.ts"
@@ -9,9 +9,9 @@ const CSS = `
 button{all:unset;box-sizing:border-box;cursor:pointer}button:disabled{opacity:.35;cursor:default}
 button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--hi);outline-offset:1px}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.dock{position:fixed;left:50%;top:12px;translate:-50% 0;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;transition:translate 220ms cubic-bezier(.645,.045,.355,1)}
+.dock{position:fixed;left:50%;bottom:12px;translate:-50% 0;display:flex;flex-direction:column;align-items:center;gap:8px;transition:translate 220ms cubic-bezier(.645,.045,.355,1)}
 :host([data-open]) .dock{translate:calc(-50% - min(208px,50vw - 50%)) 0}
-.pill{display:flex;align-items:center;gap:2px;padding:4px;border-radius:12px;background:var(--sf);box-shadow:var(--float);pointer-events:auto;user-select:none;white-space:nowrap}
+.pill{display:flex;align-items:center;gap:2px;max-width:calc(100vw - 16px);padding:4px;overflow-x:auto;scrollbar-width:none;border-radius:12px;background:var(--sf);box-shadow:var(--float);pointer-events:auto;user-select:none;white-space:nowrap}
 .pill i{width:1px;height:18px;margin:0 4px;background:color-mix(in oklab,var(--ink) 12%,transparent)}
 .pill button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:32px;height:32px;padding:0 8px;border-radius:8px;font-weight:500;transition:scale 150ms ease-out}
 .pill button::before{content:"";position:absolute;inset:-6px 0}
@@ -58,7 +58,7 @@ const UNDO = icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/
 const REDO = icon('<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>')
 const CLOSE = icon('<path d="M18 6 6 18M6 6l12 12"/>')
 
-const host = document.createElement("putthere-demo")
+const host = document.createElement("movemode-demo")
 const shadow = host.attachShadow({ mode: "open" })
 shadow.innerHTML = `<style>${CSS}${MOVE_CSS}</style>
 <div class="layer"></div>
@@ -301,6 +301,23 @@ function paint() {
     slot.replaceChildren(...figures.map(({ figure }) => figure))
   })
 }
+// modern-screenshot reads default styles from elements it adds to a frame of its own. In a sandboxed frame without an
+// origin it cannot read that frame, so it gets a shadow root: no style of the page reaches in.
+function styleProbe() {
+  const probe = make("div")
+  probe.style.cssText = "all:initial;display:block;position:fixed;width:0;height:0;overflow:hidden"
+  const body = probe.attachShadow({ mode: "closed" })
+  shadow.append(probe)
+  const doc = {
+    body,
+    createElement: (name: string) => document.createElement(name),
+    createElementNS: (space: string, name: string) => document.createElementNS(space, name),
+  }
+  return {
+    contentWindow: { document: doc, getComputedStyle: (el: Element, pseudo?: string) => getComputedStyle(el, pseudo) },
+    remove: () => probe.remove(),
+  }
+}
 async function shoot() {
   if (!entries.length || shots?.rev === state.rev) return
   const run = ++shooting
@@ -309,7 +326,15 @@ async function shoot() {
   const rev = state.rev
   const { x, y, w, h } = page()
   const scale = Math.min(devicePixelRatio, 2, Math.sqrt(10e6 / (w * h)))
-  const take = () => domToCanvas(document.body, { scale, style: { margin: "0" }, filter: (node) => node !== host })
+  const take = async () => {
+    const context = await createContext(document.body, {
+      scale,
+      style: { margin: "0" },
+      filter: (node) => node !== host,
+    })
+    if (origin === "null") context.sandbox = styleProbe() as unknown as HTMLIFrameElement
+    return domToCanvas(context)
+  }
   const after = await take()
   if (run !== shooting || rev !== state.rev) return
   const cover = make("canvas", "cover")
@@ -325,7 +350,16 @@ async function shoot() {
 
 async function copy(button: HTMLElement) {
   const text = agentText()
-  await navigator.clipboard.writeText(text).catch(() => parent.postMessage({ __drop: true, type: "copy", text }, "*"))
+  await navigator.clipboard.writeText(text).catch(() => {
+    // A sandboxed frame has no clipboard API. The old command still works there, from a selected field.
+    const field = make("textarea")
+    field.value = text
+    shadow.append(field)
+    field.select()
+    const copied = document.execCommand("copy")
+    field.remove()
+    if (!copied) parent.postMessage({ __drop: true, type: "copy", text }, "*")
+  })
   button.textContent = "Copied"
   setTimeout(() => (button.textContent = "Copy for the agent"), 1600)
 }

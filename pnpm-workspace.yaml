@@ -1,3 +1,13 @@
+packages:
+  - .
+  - docs
+
 allowBuilds:
+  esbuild: true
   skills: false
   tsdown: false
+  vue-demi: true
+
+minimumReleaseAgeExclude:
+  # The docs site (docs/) runs on ViteHub Docs 0.14.0, released on 2026-12-16.
+  - "@vite-hub/*"
