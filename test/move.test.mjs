@@ -377,3 +377,53 @@ test("Shift toggles members, an ancestor replaces its children, and Escape cance
     assert.deepEqual(await changes(), [])
   })
 })
+
+test("a marquee skips inline text when its paragraph is only partly enclosed", async () => {
+  await withFrame(
+    async ({ page, drag, changes }) => {
+      await drag({ x: 4, y: 4 }, { x: 224, y: 123 })
+      await page.keyboard.press("ArrowRight")
+      assert.deepEqual(
+        (await changes()).map((c) => c.target.selector),
+        ["#a", "#b"],
+      )
+    },
+    PAGE.replace(">One<", ">One <strong>word</strong><"),
+  )
+})
+
+test("each member reports what it lands over and clears it on the next drop", async () => {
+  await withFrame(async ({ drag, changes }) => {
+    await drag({ x: 4, y: 4 }, { x: 224, y: 76 })
+    await drag(A, { x: 60, y: 105 })
+    assert.deepEqual(
+      (await changes()).map((c) => c.shift.over?.selector),
+      ["#p1", "#p1"],
+    )
+    await drag({ x: 60, y: 105 }, { x: 460, y: 110 })
+    assert.deepEqual(
+      (await changes()).map((c) => c.shift.over),
+      [undefined, undefined],
+    )
+  })
+})
+
+test("undo and revert keep only the selected parent when its child returns", async () => {
+  await withFrame(async ({ page, drag, read, changes }) => {
+    await drag(A, { x: P1.x, y: P1.y + 14 })
+    for (const action of ["undo", "revert"]) {
+      await page.keyboard.down("Shift")
+      await page.mouse.click(600, 60)
+      await page.keyboard.up("Shift")
+      if (action === "undo") await page.keyboard.press("Control+z")
+      else await read(() => window.tool.revert(document.querySelector("#a")))
+      await page.keyboard.press("Alt+ArrowRight")
+      assert.deepEqual(
+        (await changes()).map((c) => c.target.selector),
+        ["#row"],
+      )
+      await read(() => window.tool.reset())
+      if (action === "undo") await drag(A, { x: P1.x, y: P1.y + 14 })
+    }
+  })
+})

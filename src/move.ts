@@ -178,17 +178,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return [x, y]
   }
 
+  const inlineText = (el: Element) => !REPLACED.test(el.tagName) && getComputedStyle(el).display === "inline"
   function pick(x: number, y: number, skip?: Element) {
     let el = doc.elementsFromPoint(x, y).find((hit) => env.isPage(hit) && !skip?.contains(hit)) ?? null
     if (!movable(el)) return null
     el = el.closest("svg") ?? el
-    while (
-      el.parentElement &&
-      el.parentElement !== doc.body &&
-      !REPLACED.test(el.tagName) &&
-      getComputedStyle(el).display === "inline" &&
-      ownsText(el.parentElement)
-    )
+    while (el.parentElement && el.parentElement !== doc.body && inlineText(el) && ownsText(el.parentElement))
       el = el.parentElement
     return el
   }
@@ -765,20 +760,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const { el, free, slot, dx, dy, guides, restore, others } = drag
     cancelAnimationFrame(scroller)
     const left = el.getBoundingClientRect()
-    const holder = el.parentElement?.getBoundingClientRect()
-    const cx = left.left + left.width / 2,
-      cy = left.top + left.height / 2
-    const out = !!holder && (cx < holder.left || cx > holder.right || cy < holder.top || cy > holder.bottom)
-    const over = keep && free && out ? pick(cx, cy, el) : null
+    const members = [el, ...others.map((other) => other.el)]
+    const over = new Map<Element, Element | null>()
+    if (keep && free) {
+      for (const member of members) {
+        const rect = member.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        const y = rect.top + rect.height / 2
+        if (member.parentElement && !within(member.parentElement, x, y)) over.set(member, pick(x, y, member))
+      }
+    }
     drag = null
     delete surface.dataset.drag
     restore()
     for (const other of others) other.restore()
-    if (keep && free && others.length && (dx || dy))
-      together([el, ...peers], (member) =>
-        shiftBy(member, dx, dy, member === el ? { aligned: guides, over } : undefined),
-      )
-    else if (keep && free) shiftBy(el, dx, dy, { aligned: guides, over })
+    const place = (member: Element) =>
+      shiftBy(member, dx, dy, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
+    if (keep && free && others.length && (dx || dy)) together(members, place)
+    else if (keep && free) place(el)
     else if (keep && slot) moveTo(el, slot, true, left)
     else settle(new Map([[el, left]]))
     changed()
@@ -805,6 +804,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       Array.from(doc.body.querySelectorAll("*")).flatMap((el) => {
         if (
           !env.isPage(el) ||
+          inlineText(el) ||
           !el.checkVisibility({ visibilityProperty: true }) ||
           (el.closest("svg") && el.tagName !== "svg")
         )
@@ -958,6 +958,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     updateDrag(drag.x, drag.y)
   }
 
+  function historyChanged() {
+    rev++
+    if (!selected || !peers.length) return changed()
+    const members = new Set([selected, ...peers])
+    choose(
+      [...members].filter((el) => {
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) if (members.has(parent)) return false
+        return el.isConnected && !removed.has(el)
+      }),
+    )
+  }
   function replay(source: Op[], destination: Op[], action: "undo" | "redo") {
     if (!source.length || drag || marquee) return
     let op: Op
@@ -966,8 +977,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       op[action]()
       destination.push(op)
     } while (op.batch && source.at(-1)?.batch === op.batch)
-    rev++
-    changed()
+    historyChanged()
   }
   const undo = () => replay(done, undone, "undo")
   const redo = () => replay(undone, done, "redo")
@@ -1126,8 +1136,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       op.redo()
       done.push(op)
     }
-    rev++
-    changed()
+    historyChanged()
   }
   function reset() {
     press = marquee = null
