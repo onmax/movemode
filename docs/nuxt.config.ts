@@ -23,9 +23,6 @@ export default defineNuxtConfig({
   nitro: {
     // `pnpm demo` builds the toolbar that the playground loads into its output, and the same page on its own.
     publicAssets: [{ dir: fileURLToPath(new URL("../demo/dist", import.meta.url)), baseURL: "/demo", maxAge: 60 * 60 }],
-    // Nitro keeps the export names of the chunks it bundles again, and the comark-ui chart chunk then exports two
-    // things as `t`: the prerender build stops on "Duplicated export 't'". Short names are given out one by one.
-    rolldownConfig: { output: { minifyInternalExports: true } },
   },
   compatibilityDate: "2026-11-01",
 })

@@ -15,7 +15,7 @@
     "@iconify-json/simple-icons": "^1.2.107",
     "@iconify-json/vscode-icons": "^1.2.106",
     "@nuxt/ui": "^4.13.2",
-    "@vite-hub/docs": "^0.14.0",
+    "@vite-hub/docs": "https://pkg.pr.new/vite-hub/vitehub/@vite-hub/docs@81fd185",
     "comark": "^0.10.1",
     "comark-ui": "^0.16.1",
     "nitro": "3.0.261103-rc",

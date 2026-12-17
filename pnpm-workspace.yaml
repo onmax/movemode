@@ -10,5 +10,10 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAgeExclude:
-  # The docs site (docs/) runs on ViteHub Docs 0.14.0, released on 2026-12-16.
+  # The docs site (docs/) takes a ViteHub Docs release on the day it comes out.
   - "@vite-hub/*"
+
+# The docs site runs on a pkg.pr.new build of ViteHub Docs, which depends on other pkg.pr.new builds.
+# Remove this line when docs/package.json is back on a version range: the first ViteHub release after 0.15.0
+# that has vite-hub/vitehub#7202 to #7205.
+blockExoticSubdeps: false
