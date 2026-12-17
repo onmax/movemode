@@ -1,14 +1,14 @@
 ---
 title: Sandboxed frames
-description: Embed movemode in a sandboxed srcdoc frame by writing createMoveTool and createTargets as text.
+description: Run movemode in a sandboxed srcdoc frame by passing createMoveTool and createTargets as text.
 navigation:
   order: 5
 icon: i-lucide-frame
 ---
 
-Put untrusted HTML in a frame with `sandbox="allow-scripts"`. That frame has its own origin, cannot import your bundle, and only accepts text from the host.
+Render untrusted HTML inside `sandbox="allow-scripts"`. That frame runs on its own origin, cannot import your bundle, and only accepts text from the host.
 
-`createMoveTool` and `createTargets` reference nothing outside their own bodies, so you can write them into `srcdoc` with `String()`.
+`createMoveTool` and `createTargets` reference nothing outside their own bodies, so you can inline them into `srcdoc` with `String()`.
 
 ```ts [frame.ts]
 import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
@@ -35,21 +35,21 @@ frame.srcdoc = `${page}<script>${script.replaceAll("</script", "<\\/script")}</s
 
 ## Environment options
 
-`createMoveTool(env)` takes what `mountMove` builds for you.
+`createMoveTool(env)` takes the pieces `mountMove` wires up for you.
 
-| Field                        | Purpose                                                              |
-| ---------------------------- | -------------------------------------------------------------------- |
-| `layer`                      | Element above the page, styled with `MOVE_CSS`, where the tool draws |
-| `pathOf`                     | Returns a selector for an element                                    |
-| `labelOf`                    | Returns a readable label, such as `a "Start free"`                   |
-| `isPage`                     | Returns `false` for your own UI so it cannot be selected             |
-| `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                        |
+| Field                        | Purpose                                                           |
+| ---------------------------- | ----------------------------------------------------------------- |
+| `layer`                      | Element above the page, styled with `MOVE_CSS`, for tool overlays |
+| `pathOf`                     | Returns a selector for an element                                 |
+| `labelOf`                    | Returns a readable label, such as `a "Start free"`                |
+| `isPage`                     | Returns `false` for your own UI so it cannot be selected          |
+| `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                     |
 
 Set `--hi`, `--hi-fill`, `--sf`, `--ink`, `--float`, and optional `--guide` on the shadow host. See [Colors](/guide/installation#colors).
 
 ## Reading changes in the host
 
-Check that `event.source` matches your frame, then validate the message with `MoveChangeSchema` because the framed page can post anything.
+Check that `event.source` matches your frame, then validate `event.data` with `MoveChangeSchema` since a framed page can post anything.
 
 ```ts [host.ts]
 import * as v from "valibot"
@@ -66,6 +66,6 @@ addEventListener("message", (event) => {
 
 ## Bundling rules
 
-Minification is safe because both functions are self-contained. Do not wrap them or add external helpers, since the frame only receives each function's text.
+Minification is safe because both functions are self-contained. Do not wrap them or pull in external helpers: the frame only receives each function's text.
 
-The [playground](/playground) output is a frame with `sandbox="allow-scripts allow-popups"`. It loads the tool from a script file instead of inline text.
+The [playground](/playground) runs in a frame with `sandbox="allow-scripts allow-popups"`, loading the tool from a script file instead of inline text.
