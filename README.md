@@ -9,17 +9,9 @@
 
 [![docs](https://comark-ui.onmax.me/badge.svg?label=docs&value=movemode.onmax.me)](https://movemode.onmax.me)
 
-Move, edit, and delete elements on a rendered page, and get plain text a coding agent can apply to the source.
+[Get started](https://movemode.onmax.me/guide/installation) · [API](https://movemode.onmax.me/reference/api) · [Playground](https://movemode.onmax.me/playground)
 
-[Docs](https://movemode.onmax.me) · [Get started](https://movemode.onmax.me/guide/installation) · [Gestures](https://movemode.onmax.me/guide/gestures) · [Changes](https://movemode.onmax.me/guide/changes) · [API](https://movemode.onmax.me/reference/api) · [Playground](https://movemode.onmax.me/playground)
-
-Nothing is saved to the source. When a reviewer drags a button to the right edge of its row, your app gets a validated object and these lines:
-
-```text
-Element: a "See a sample report" `body > div > main > section:nth-of-type(1) > div > div > a:nth-of-type(2)` (class "btn", href "#")
-Placed freely: aligned its right edge with the right edge of the element that holds it, div "Start free See a sample report" `body > div > main > section:nth-of-type(1) > div > div`. At this width that is 244px right from where it was. This is a position, not a reorder: its place in the document stays the same.
-Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
-```
+![Dragging a button to the right edge and reviewing the before and after screenshots](./.github/assets/demo.gif)
 
 There is no release yet. `movemode` on npm is an empty placeholder, and the API can still change.
 
