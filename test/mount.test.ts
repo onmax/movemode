@@ -38,7 +38,7 @@ test("mountMove works on a plain page, skips what it is told to ignore, and leav
       window.tool = window.movemode.mountMove({ ignore: (element) => !!element.closest("aside") })
       window.tool.start()
     })
-    await page.mouse.click(20, 100)
+    await page.mouse.click(20, 90)
     await page.keyboard.press("Backspace")
     assert.equal(await page.evaluate(() => window.tool.changes().length), 0)
     await page.mouse.click(20, 20)
