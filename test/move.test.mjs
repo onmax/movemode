@@ -349,6 +349,8 @@ test("Shift toggles members, an ancestor replaces its children, and Escape cance
     await page.keyboard.down("Shift")
     await page.mouse.click(C.x, C.y)
     await page.mouse.click(A.x, A.y)
+    // Let the toolbar move from below A (over P1) to below C before clicking P1.
+    await read(() => new Promise(requestAnimationFrame))
     await page.mouse.click(P1.x, P1.y)
     await page.keyboard.up("Shift")
     await page.keyboard.press("ArrowRight")
