@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "pnpm -C .. demo && nuxt dev --port 4391",
     "build": "pnpm -C .. demo && nuxt build",
-    "preview": "nuxt preview"
+    "preview": "nuxt preview",
+    "deploy": "NITRO_PRESET=cloudflare_module pnpm build && wrangler deploy"
   },
   "dependencies": {
     "@comark/html": "^0.10.1",
@@ -20,6 +21,9 @@
     "nitro": "3.0.261103-rc",
     "nuxt": "^4.7.1",
     "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
   },
   "engines": {
     "node": ">=24.15.0"
