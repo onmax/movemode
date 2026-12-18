@@ -319,3 +319,45 @@ test("every control in the panel has an accessible name", async () => {
     assert.deepEqual(unnamed, [])
   })
 })
+
+test("at 1280 × 800 the panel shows every field without scrolling, for text, a heading and a container", async () => {
+  const html = PAGE.replace("</body>", '<h1 id="title">A heading</h1></body>')
+  await styling(async ({ page, read }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.evaluate(() => (document.querySelector("iframe").style.height = "800px"))
+    const scrolls = () =>
+      read(() => {
+        const body = document.querySelector("my-review").shadowRoot.querySelector(".mv-panel-body")
+        return [body.scrollHeight, body.clientHeight]
+      })
+    for (const selector of ["#p1", "#title", "#row"]) {
+      await read((s) => window.tool.select(document.querySelector(s)), selector)
+      const [scroll, client] = await scrolls()
+      assert.ok(scroll <= client, `${selector} scrolls: ${scroll} > ${client}`)
+    }
+    assert.equal(await field(page, "Gap").isVisible(), true)
+  }, html)
+})
+
+test("a field's glyph sits inside it: typing writes the style, and dragging the glyph scrubs it as one step", async () => {
+  await styling(async ({ page, read, changes }) => {
+    await field(page, "Line height").fill("24")
+    await page.keyboard.press("Enter")
+    assert.equal(await styleAttr(read, "#p1"), "line-height: 24px;")
+    await undo(read)
+    const glyph = await page.frames()[1].locator(".mv-field[title='Font size'] .mv-glyph").boundingBox()
+    const size = await field(page, "Font size").boundingBox()
+    assert.ok(
+      glyph.x >= size.x - 30 && glyph.x + glyph.width <= size.x + 1 && Math.abs(glyph.y - size.y) < 2,
+      "the glyph leads the input",
+    )
+    await page.mouse.move(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(glyph.x + glyph.width / 2 + 20, glyph.y + glyph.height / 2, { steps: 5 })
+    await page.mouse.up()
+    assert.equal(await styleAttr(read, "#p1"), "font-size: 24px;")
+    assert.deepEqual((await changes())[0].style, [{ prop: "font-size", from: "14px", to: "24px" }])
+    await undo(read)
+    assert.equal(await styleAttr(read, "#p1"), null)
+  })
+})

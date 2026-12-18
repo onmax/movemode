@@ -959,6 +959,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     /** The accessible name, when the label alone is too short. */
     name?: string
     kind: "num" | "color" | "seg" | "pick" | "box"
+    /** What the field shows in place of its label: SVG paths, or a letter or two. */
+    glyph?: string
     when?: (el: Element) => boolean
     wide?: true
   }
@@ -972,37 +974,123 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     Layout: [
       { prop: "display", label: "Display", kind: "seg", wide: true },
       { prop: "flex-direction", label: "Direction", kind: "seg", when: flexed },
-      { prop: "gap", label: "Gap", kind: "num", when: laidOut },
-      { prop: "justify-content", label: "Justify", name: "Justify content", kind: "pick", when: laidOut },
-      { prop: "align-items", label: "Align", name: "Align items", kind: "pick", when: laidOut },
+      {
+        prop: "gap",
+        label: "Gap",
+        kind: "num",
+        glyph: '<path d="M4 4v16M20 4v16"/><path d="M9 12h6"/>',
+        when: laidOut,
+      },
+      {
+        prop: "justify-content",
+        label: "Justify",
+        name: "Justify content",
+        kind: "pick",
+        glyph:
+          '<path d="M3 4v16M21 4v16"/><rect x="7" y="8" width="4" height="8" rx="1"/><rect x="13" y="8" width="4" height="8" rx="1"/>',
+        when: laidOut,
+      },
+      {
+        prop: "align-items",
+        label: "Align",
+        name: "Align items",
+        kind: "pick",
+        glyph:
+          '<path d="M4 3h16"/><rect x="6" y="7" width="5" height="12" rx="1"/><rect x="13" y="7" width="5" height="7" rx="1"/>',
+        when: laidOut,
+      },
     ],
     Spacing: [
-      { prop: "padding", label: "Padding", kind: "box", wide: true },
-      { prop: "margin", label: "Margin", kind: "box", wide: true },
+      {
+        prop: "padding",
+        label: "Padding",
+        kind: "box",
+        glyph: '<rect x="3" y="3" width="18" height="18" rx="3"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
+      },
+      {
+        prop: "margin",
+        label: "Margin",
+        kind: "box",
+        glyph:
+          '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/>',
+      },
     ],
     Size: [
-      { prop: "width", label: "Width", kind: "num" },
-      { prop: "height", label: "Height", kind: "num" },
+      { prop: "width", label: "Width", kind: "num", glyph: "W" },
+      { prop: "height", label: "Height", kind: "num", glyph: "H" },
     ],
     Typography: [
-      { prop: "font-size", label: "Size", name: "Font size", kind: "num", when: worded },
+      {
+        prop: "font-size",
+        label: "Size",
+        name: "Font size",
+        kind: "num",
+        glyph: '<path d="M3 7V5h11v2M8.5 5v14M6.5 19h4"/><path d="M14 12h7M17.5 12v7M16 19h3"/>',
+        when: worded,
+      },
       { prop: "font-weight", label: "Weight", name: "Font weight", kind: "pick", when: worded },
-      { prop: "line-height", label: "Line", name: "Line height", kind: "num", when: worded },
-      { prop: "letter-spacing", label: "Tracking", kind: "num", when: worded },
-      { prop: "text-align", label: "Align", name: "Text align", kind: "seg", when: worded, wide: true },
-      { prop: "color", label: "Color", name: "Text color", kind: "color", when: worded, wide: true },
+      {
+        prop: "line-height",
+        label: "Line",
+        name: "Line height",
+        kind: "num",
+        glyph: '<path d="M4 3h16M4 21h16"/><path d="M12 7v10M9 9.5 12 7l3 2.5M9 14.5l3 2.5 3-2.5"/>',
+        when: worded,
+      },
+      {
+        prop: "letter-spacing",
+        label: "Tracking",
+        kind: "num",
+        glyph: '<path d="M3 4v16M21 4v16"/><path d="M7 12h10M9.5 9 7 12l2.5 3M14.5 9l2.5 3-2.5 3"/>',
+        when: worded,
+      },
+      { prop: "text-align", label: "Align", name: "Text align", kind: "seg", when: worded },
+      { prop: "color", label: "Color", name: "Text color", kind: "color", when: worded },
     ],
     Fill: [
       { prop: "background-color", label: "Color", name: "Background color", kind: "color" },
-      { prop: "opacity", label: "Opacity", kind: "num" },
+      {
+        prop: "opacity",
+        label: "Opacity",
+        kind: "num",
+        glyph: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+      },
     ],
     Border: [
-      { prop: "border-width", label: "Width", name: "Border width", kind: "num" },
-      { prop: "border-style", label: "Style", name: "Border style", kind: "pick" },
       { prop: "border-color", label: "Color", name: "Border color", kind: "color" },
-      { prop: "border-radius", label: "Radius", name: "Border radius", kind: "num" },
+      {
+        prop: "border-width",
+        label: "Width",
+        name: "Border width",
+        kind: "num",
+        glyph: '<path d="M4 5h16"/><path d="M4 11h16" stroke-width="2.5"/><path d="M4 18h16" stroke-width="3.5"/>',
+      },
+      {
+        prop: "border-style",
+        label: "Style",
+        name: "Border style",
+        kind: "pick",
+        glyph: '<path d="M3 12h3.5M10.25 12h3.5M17.5 12H21"/>',
+      },
+      {
+        prop: "border-radius",
+        label: "Radius",
+        name: "Border radius",
+        kind: "num",
+        glyph: '<path d="M4 20v-8a8 8 0 0 1 8-8h8"/>',
+      },
     ],
   }
+  // Segments that show an icon; their text stays in the button for its name and for the value it reads.
+  const SEG_GLYPHS: Record<string, string> = {
+    left: '<path d="M4 6h16M4 12h10M4 18h14"/>',
+    center: '<path d="M4 6h16M7 12h10M5 18h14"/>',
+    right: '<path d="M4 6h16M10 12h10M6 18h14"/>',
+    justify: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    row: '<path d="M4 12h16M15 7l5 5-5 5"/>',
+    column: '<path d="M12 4v16M7 15l5 5 5-5"/>',
+  }
+  const WEIGHTS = "Thin,Extra Light,Light,Regular,Medium,Semibold,Bold,Extra Bold,Black".split(",")
   const OPTIONS: Record<string, string> = {
     "flex-direction": "row column",
     "justify-content": "normal start center end space-between space-around space-evenly",
@@ -1048,7 +1136,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const values = longhands(prop).map((long) => style.getPropertyValue(long))
     if (values.some((value) => value !== values[0])) return null
     const value = values[0]!
-    if (prop === "opacity") return String(Math.round(+value * 100))
+    if (prop === "opacity") return `${Math.round(+value * 100)}%`
     if (prop === "text-align" && /^(start|end)$/.test(value))
       return (value === "start") === (style.direction === "rtl") ? "right" : "left"
     // The panel is shorter than the record: numbers to one decimal, and a color nothing shows through is transparent.
@@ -1192,17 +1280,46 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     panelFor = null
     fillPanel()
   }
-  function nudge(input: HTMLInputElement, field: Field, prop: string, e: KeyboardEvent) {
-    const match = /^(-?\d*\.?\d+)([a-z%]*)$/i.exec(input.value.trim())
-    if (!match) return
-    let n =
-      Math.round((+match[1]! + (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === "ArrowUp" ? 1 : -1)) * 100) / 100
+  const numberIn = (input: HTMLInputElement) => /^(-?\d*\.?\d+)([a-z%]*)$/i.exec(input.value.trim())
+  /** Shows the field's number moved by `steps` from `from`, and previews it on the page. */
+  function stepField(
+    input: HTMLInputElement,
+    field: Field,
+    prop: string,
+    from: RegExpExecArray,
+    steps: number,
+    e: KeyboardEvent | PointerEvent,
+  ) {
+    let n = Math.round((+from[1]! + (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * steps) * 100) / 100
     if (prop === "opacity") n = Math.min(100, Math.max(0, n))
-    const text = `${n}${match[2]}`
+    const text = `${n}${from[2]}`
     const value = valueFor(field, text, text)
     if (!CSS.supports(prop, value)) return
     input.value = input.dataset.shown = text
     preview(prop, value)
+  }
+  // Dragging a number field's glyph sideways scrubs its value, one step every 2px, as one undo step.
+  function scrub(glyph: HTMLElement, input: HTMLInputElement, field: Field) {
+    let from: { x: number; match: RegExpExecArray } | null = null
+    glyph.dataset.scrub = ""
+    glyph.addEventListener("pointerdown", (e) => {
+      const match = numberIn(input)
+      if (e.button || !match) return
+      e.preventDefault()
+      from = { x: e.clientX, match }
+      glyph.setPointerCapture(e.pointerId)
+    })
+    glyph.addEventListener("pointermove", (e) => {
+      const steps = from && Math.trunc((e.clientX - from.x) / 2)
+      if (from && (steps || gesture)) stepField(input, field, field.prop, from.match, steps!, e)
+    })
+    for (const type of ["pointerup", "pointercancel"])
+      glyph.addEventListener(type, () => {
+        if (!from) return
+        from = null
+        if (gesture?.prop === field.prop) endGesture(true)
+        else input.focus()
+      })
   }
   function textInput(field: Field, prop: string, name: string) {
     const input = tag("input", "mv-input", {
@@ -1217,8 +1334,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         endGesture(false)
         input.value = input.dataset.shown ?? ""
         input.blur()
-      } else if (field.kind !== "color" && (e.key === "ArrowUp" || e.key === "ArrowDown")) nudge(input, field, prop, e)
-      else return
+      } else if (field.kind !== "color" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        const match = numberIn(input)
+        if (match) stepField(input, field, prop, match, e.key === "ArrowUp" ? 1 : -1, e)
+      } else return
       e.preventDefault()
     })
     input.addEventListener("blur", () => enter(input, field, prop))
@@ -1246,6 +1365,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   const controls: Control[] = []
   const sections: HTMLElement[] = []
+  // Each field is one 28px box with its glyph inside, as in a design tool's inspector: no caption rows.
+  const fieldBox = (row: HTMLElement, field: Field) => {
+    const box = row.appendChild(tag("span", "mv-in"))
+    if (field.glyph)
+      box.append(
+        Object.assign(tag("span", "mv-glyph", { "aria-hidden": "true" }), {
+          innerHTML: field.glyph.startsWith("<") ? icon(field.glyph) : field.glyph,
+        }),
+      )
+    return box
+  }
   for (const [title, fields] of Object.entries(FIELDS)) {
     const section = panelBody.appendChild(tag("section"))
     section.append(Object.assign(tag("h3"), { textContent: title }))
@@ -1254,22 +1384,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const field of fields) {
       const { prop, kind } = field
       const name = field.name ?? field.label
-      const row = grid.appendChild(tag("div", "mv-field"))
+      const row = grid.appendChild(tag("div", "mv-field", { title: name }))
       if (field.wide) row.dataset.wide = ""
-      row.append(Object.assign(tag("span", "mv-label", { "aria-hidden": "true" }), { textContent: field.label }))
       const control: Control = { row, when: field.when, read: () => () => {} }
       controls.push(control)
       if (kind === "num") {
-        const input = row.appendChild(textInput(field, prop, name))
+        const box = fieldBox(row, field)
+        const input = box.appendChild(textInput(field, prop, name))
+        if (box.firstChild !== input) scrub(box.firstChild as HTMLElement, input, field)
         control.read = (styles) => {
           const value = common(styles, prop)
           return () => fillInput(input, value)
         }
       } else if (kind === "color") {
-        const pair = row.appendChild(tag("div", "mv-pair"))
+        const box = fieldBox(row, field)
         const swatch = tag("input", "mv-swatch", { type: "color", "aria-label": `${name} picker` })
         const input = textInput(field, prop, name)
-        pair.append(swatch, input)
+        box.append(swatch, input)
         swatch.addEventListener("input", () => preview(prop, swatch.value))
         for (const type of ["change", "blur"])
           swatch.addEventListener(type, () => gesture?.prop === prop && endGesture(true))
@@ -1286,11 +1417,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       } else if (kind === "seg" || kind === "pick") {
         const box =
           kind === "seg"
-            ? tag("div", "mv-seg", { role: "group", "aria-label": name })
-            : tag("select", "mv-input", { "aria-label": name })
-        row.append(box)
-        if (box instanceof HTMLSelectElement) box.addEventListener("change", () => apply(prop, box.value))
-        else
+            ? row.appendChild(tag("div", "mv-seg", { role: "group", "aria-label": name }))
+            : fieldBox(row, field).appendChild(tag("select", "mv-input", { "aria-label": name }))
+        if (box instanceof HTMLSelectElement) {
+          box.after(
+            Object.assign(tag("span", "mv-chev", { "aria-hidden": "true" }), {
+              innerHTML: icon('<path d="m7 10 5 5 5-5"/>'),
+            }),
+          )
+          box.addEventListener("change", () => apply(prop, box.value))
+        } else
           box.addEventListener("click", (e) => {
             const button = e.target instanceof Element ? e.target.closest("button") : null
             if (button?.getAttribute("aria-pressed") === "false") apply(prop, button.value)
@@ -1310,13 +1446,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
                       }),
                     ]
                   : []),
-                ...options.map((option) =>
-                  Object.assign(tag(kind === "seg" ? "button" : "option"), {
+                ...options.map((option) => {
+                  if (kind === "pick")
+                    return Object.assign(tag("option"), {
+                      value: option,
+                      textContent: (prop === "font-weight" && WEIGHTS[+option / 100 - 1]) || option,
+                    })
+                  const button = Object.assign(tag("button", "", { title: option }), {
                     type: "button",
                     value: option,
                     textContent: option,
-                  }),
-                ),
+                  })
+                  if (SEG_GLYPHS[option]) {
+                    button.className = "mv-iconic"
+                    button.insertAdjacentHTML("afterbegin", icon(SEG_GLYPHS[option]))
+                  }
+                  return button
+                }),
               )
             }
             if (box instanceof HTMLSelectElement) {
@@ -1329,7 +1475,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           }
         }
       } else {
-        const pair = row.appendChild(tag("div", "mv-pair"))
+        const box = fieldBox(row, field)
         const linked = textInput(field, prop, name)
         const sides = longhands(prop).map((long, i) => {
           const input = textInput(field, long, `${name} ${SIDES[i]}`)
@@ -1342,18 +1488,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           "aria-pressed": "false",
           title: "Each side",
         })
-        toggle.innerHTML = icon('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>')
+        toggle.innerHTML = icon('<path d="M8 4h8M8 20h8M4 8v8M20 8v8"/>')
         toggle.addEventListener("click", () => {
           if (!expanded.delete(prop)) expanded.add(prop)
           fillPanel()
         })
-        pair.append(linked, ...sides, toggle)
+        box.append(linked, ...sides, toggle)
+        scrub(box.firstChild as HTMLElement, linked, field)
         control.read = (styles) => {
           const open = expanded.has(prop)
           const all = common(styles, prop)
           const each = longhands(prop).map((long) => common(styles, long))
           return () => {
             toggle.setAttribute("aria-pressed", String(open))
+            if (row.hasAttribute("data-wide") !== open) row.toggleAttribute("data-wide", open)
             linked.hidden = open
             fillInput(linked, all)
             sides.forEach((input, i) => {
@@ -2406,21 +2554,28 @@ export const MOVE_CSS: string =
   ".mv-format svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
   ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}" +
   // The style panel floats at the right edge, and is a bottom sheet on a narrow screen.
-  ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));position:fixed;top:12px;right:12px;display:flex;flex-direction:column;width:248px;max-height:calc(100vh - 24px);overflow:hidden;user-select:none}.mv-panel[hidden],.mv-panel [hidden]{display:none}" +
-  ".mv-panel header{display:flex;flex:none;align-items:center;gap:8px;height:40px;padding:0 6px 0 12px;box-shadow:inset 0 -1px var(--mv-ring);cursor:grab;touch-action:none}" +
+  ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));--mv-field:var(--mv-float-field,color-mix(in oklab,currentColor 6%,transparent));--mv-chip:var(--mv-float-chip,light-dark(#fff,rgb(255 255 255/14%)));position:fixed;top:12px;right:12px;display:flex;flex-direction:column;width:240px;max-height:calc(100vh - 24px);overflow:hidden;user-select:none}.mv-panel[hidden],.mv-panel [hidden]{display:none}" +
+  ".mv-panel header{display:flex;flex:none;align-items:center;gap:6px;height:44px;padding:0 8px 0 12px;box-shadow:inset 0 -1px var(--mv-ring);cursor:grab;touch-action:none}.mv-panel header:active{cursor:grabbing}" +
   ".mv-panel header b{color:var(--mv-strong);font-weight:600}.mv-panel header span{flex:1;min-width:0;overflow:hidden;color:var(--mv-muted);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}" +
-  ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px}.mv-panel-body>p{margin:0;padding:16px 0;color:var(--mv-muted)}" +
-  ".mv-panel section{padding:12px 0 14px}.mv-panel section~section{box-shadow:inset 0 1px var(--mv-ring)}" +
-  ".mv-panel h3{margin:0 0 10px;color:var(--mv-strong);font:600 12px/16px ui-sans-serif,system-ui,sans-serif}" +
-  ".mv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 8px}.mv-field{display:flex;flex-direction:column;gap:4px;min-width:0}.mv-field[data-wide]{grid-column:1/-1}" +
-  ".mv-panel .mv-input{width:100%;min-width:0;font-variant-numeric:tabular-nums}.mv-panel .mv-input::placeholder{color:var(--mv-muted)}.mv-panel select.mv-input{padding-right:4px;cursor:pointer}" +
-  ".mv-pair{display:flex;gap:4px;min-width:0}.mv-pair>.mv-input{flex:1;width:0;padding:0 6px}" +
-  ".mv-panel .mv-seg{display:flex;border-radius:6px;box-shadow:inset 0 0 0 1px var(--mv-ring)}.mv-panel .mv-seg button{flex:1;min-width:0;padding:0 4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif}" +
-  ".mv-swatch{box-sizing:border-box;flex:none;width:28px;height:28px;margin:0;padding:3px;border:1px solid var(--mv-ring);border-radius:6px;background:none;cursor:pointer}.mv-swatch::-webkit-color-swatch-wrapper{padding:0}.mv-swatch::-webkit-color-swatch{border:0;border-radius:3px}.mv-swatch::-moz-color-swatch{border:0;border-radius:3px}" +
+  ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;scrollbar-width:thin}.mv-panel-body>p{margin:0;padding:16px 0;color:var(--mv-muted)}" +
+  ".mv-panel section{padding:8px 0 10px}.mv-panel section~section{box-shadow:inset 0 1px var(--mv-ring)}" +
+  ".mv-panel h3{margin:0 0 6px;color:var(--mv-strong);font:600 11px/16px ui-sans-serif,system-ui,sans-serif}" +
+  ".mv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}.mv-field{display:flex;min-width:0}.mv-field[data-wide]{grid-column:1/-1}" +
+  ".mv-in{position:relative;display:flex;flex:1;align-items:center;min-width:0;height:28px;border-radius:.5rem;background:var(--mv-field);box-shadow:inset 0 0 0 1px transparent;transition:box-shadow 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
+  "@media(hover:hover){.mv-in:hover{box-shadow:inset 0 0 0 1px var(--mv-ring)}}.mv-in:focus-within{box-shadow:inset 0 0 0 1px var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)))}" +
+  ".mv-glyph{display:grid;flex:none;place-items:center;width:26px;height:28px;color:var(--mv-muted);font:500 11px/1 ui-sans-serif,system-ui,sans-serif}.mv-glyph[data-scrub]{cursor:ew-resize;touch-action:none}" +
+  ".mv-panel svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
+  ".mv-panel .mv-in .mv-input{flex:1;width:0;min-width:0;height:28px;padding:0 6px 0 0;border:0;border-radius:0;background:none;font-variant-numeric:tabular-nums;outline:0;text-overflow:ellipsis}.mv-in>.mv-input:first-child{padding-left:8px}.mv-panel .mv-input::placeholder{color:var(--mv-muted)}" +
+  ".mv-panel .mv-in .mv-input~.mv-input{padding:0 2px;text-align:center}" +
+  ".mv-panel select.mv-input{appearance:none;padding-right:22px;cursor:pointer}.mv-chev{position:absolute;right:6px;display:grid;color:var(--mv-muted);pointer-events:none}.mv-chev svg{width:12px;height:12px}" +
+  ".mv-panel .mv-seg{display:flex;flex:1;gap:0;min-width:0;height:28px;padding:2px;border-radius:.5rem;background:var(--mv-field)}" +
+  ".mv-panel .mv-seg button{flex:1;min-width:0;height:24px;padding:0 4px;border-radius:6px;color:var(--mv-muted);font:500 11px/1 ui-sans-serif,system-ui,sans-serif}.mv-panel .mv-seg .mv-iconic{font-size:0}" +
+  "@media(hover:hover){.mv-panel .mv-seg button:not([aria-pressed=true]):hover{background:none;color:var(--mv-strong)}}" +
+  ".mv-panel .mv-seg button[aria-pressed=true]{background:var(--mv-chip);color:var(--mv-strong);box-shadow:0 0 0 1px var(--mv-ring),0 1px 2px rgb(0 0 0/6%)}" +
+  ".mv-swatch{box-sizing:border-box;flex:none;width:18px;height:18px;margin:0 6px 0 5px;padding:0;border:0;border-radius:4px;background:none;cursor:pointer}.mv-swatch::-webkit-color-swatch-wrapper{padding:0}.mv-swatch::-webkit-color-swatch{border:1px solid var(--mv-ring);border-radius:4px}.mv-swatch::-moz-color-swatch{border:1px solid var(--mv-ring);border-radius:4px}" +
   ".mv-swatch[data-clear]::-webkit-color-swatch{background:linear-gradient(to top right,#fff 45%,#e5484d 45% 55%,#fff 55%)!important}.mv-swatch[data-clear]::-moz-color-swatch{background:linear-gradient(to top right,#fff 45%,#e5484d 45% 55%,#fff 55%)!important}" +
-  ".mv-tool{all:unset;box-sizing:border-box;display:grid;flex:none;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--mv-muted);cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
-  ".mv-tool svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
-  "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,light-dark(rgb(0 0 0/5%),rgb(255 255 255/8%)));color:inherit}}.mv-tool[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}" +
+  ".mv-tool{all:unset;box-sizing:border-box;display:grid;flex:none;place-items:center;width:28px;height:28px;border-radius:.5rem;color:var(--mv-muted);cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}.mv-in .mv-tool{width:24px;height:24px;margin-right:2px;border-radius:6px}" +
+  "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong,inherit)}}.mv-tool[aria-pressed=true]{background:var(--mv-float-pressed,color-mix(in oklab,currentColor 9%,transparent));color:var(--mv-strong,inherit)}" +
   ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
-  "@media(prefers-reduced-motion:reduce){.mv-tool{transition:none}}" +
+  "@media(prefers-reduced-motion:reduce){.mv-tool,.mv-in{transition:none}}" +
   "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh;border-radius:12px 12px 0 0}.mv-panel header{cursor:default}}"
