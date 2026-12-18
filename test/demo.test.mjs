@@ -35,7 +35,7 @@ async function open(width, height = 800) {
       el.scrollIntoView({ block: "center" })
       return el.getBoundingClientRect().toJSON()
     }, selector)
-  // A point right of the agent panel, which covers the page's left edge.
+  // A point inside the element, clear of its left edge where the selection outline sits.
   const click = async (selector, options) => {
     const r = await box(selector)
     await page.mouse.click(r.x + r.width * 0.8, r.y + Math.min(12, r.height / 2), options)
@@ -44,20 +44,51 @@ async function open(width, height = 800) {
     await page.evaluate(() => new Promise(requestAnimationFrame))
     return page.locator("move-mode .mv-name [aria-current]").textContent()
   }
-  const readout = () => demo.locator(".readout").textContent()
-  const count = () => demo.locator(".count").textContent()
-  return { page, demo, errors, box, click, current, readout, count }
+  const elements = async () => Number((await demo.locator(".els").textContent()).replaceAll(",", ""))
+  const toggle = demo.locator(".pill [data-do=changes]")
+  const count = () => toggle.textContent()
+  // Every part of the demo's own interface that shows now.
+  const chrome = () =>
+    page.evaluate(() =>
+      [...document.querySelector("movemode-demo").shadowRoot.querySelectorAll(".pill, .pop:not([hidden])")].map((el) =>
+        el.getBoundingClientRect().toJSON(),
+      ),
+    )
+  return { page, demo, errors, box, click, current, elements, toggle, count, chrome }
 }
 
-test("the page shows the whole stack and writes every edit up for the agent", async () => {
-  const { page, demo, errors, box, click, current, readout, count } = await open(1280)
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const TWO_DECIMALS = /^\d+\.\d{2}$/
+const waitForReadout = (page) =>
+  page.waitForFunction(
+    (re) => new RegExp(re).test(document.querySelector("movemode-demo").shadowRoot.querySelector(".ms").textContent),
+    TWO_DECIMALS.source,
+  )
+
+test("the page shows the whole stack, keeps its own interface out of the page's way and writes every edit up for the agent", async () => {
+  const { page, demo, errors, box, click, current, elements, toggle, count, chrome } = await open(1280)
   assert.ok(await demo.locator("#hint").isVisible(), "the shortcuts show at start")
   await page.keyboard.press("Escape")
   assert.ok(await demo.locator("#hint").isHidden())
 
-  // A crumb selects that ancestor.
+  // The agent panel starts folded into its toggle, and with the hero heading selected nothing of the demo covers the
+  // heading, the tool's selection bar or its style panel.
+  assert.ok(await demo.locator("#agent").isHidden())
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(await count(), "Changes 0")
   await click("h1")
   assert.equal(await current(), "h1")
+  await page.locator("move-mode .mv-panel").waitFor()
+  const covered = {
+    heading: await page.locator("h1").boundingBox(),
+    bar: await page.locator("move-mode .mv-bar").boundingBox(),
+    styles: await page.locator("move-mode .mv-panel").boundingBox(),
+  }
+  for (const part of await chrome())
+    for (const [name, r] of Object.entries(covered))
+      assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
+
+  // A crumb selects that ancestor.
   await page.locator("move-mode .mv-name button", { hasText: "hero-copy" }).click()
   assert.match(await current(), /hero-copy/)
 
@@ -88,14 +119,13 @@ test("the page shows the whole stack and writes every edit up for the agent", as
   await page.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
   assert.equal(await page.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
-  assert.equal(await count(), "3 changes")
+  assert.equal(await count(), "Changes 3")
 
-  // The agent panel and the style panel sit side by side.
-  const agent = await demo.locator(".agent").boundingBox()
-  const styles = await page.locator("move-mode .mv-panel").boundingBox()
-  assert.ok(agent.x + agent.width <= styles.x, JSON.stringify({ agent, styles }))
-
-  // Each engine times the drags it runs, and the readout names it.
+  // Plain pointer moves over the page are timed, with two decimals, and each engine times its own.
+  const r = await box("#features")
+  await page.mouse.move(r.x + 20, r.y + 20)
+  await page.mouse.move(r.x + r.width - 20, r.y + r.height / 2, { steps: 30 })
+  await waitForReadout(page)
   const drag = async (selector, dx = 40, dy = 0) => {
     const r = await box(selector)
     const x = r.x + r.width / 2,
@@ -105,90 +135,149 @@ test("the page shows the whole stack and writes every edit up for the agent", as
     await page.mouse.move(x + dx, y + dy, { steps: 12 })
     await page.mouse.up()
   }
-  assert.match(await readout(), /^–ms \/ move ·JS$/)
   await demo.getByRole("button", { name: "Rust" }).click()
   await page.waitForFunction(() =>
     document.querySelector("movemode-demo").shadowRoot.querySelector("[data-engine=Rust][aria-pressed=true]"),
   )
   await drag(".stat:nth-child(2)")
-  await page.waitForFunction(
-    () => !/–/.test(document.querySelector("movemode-demo").shadowRoot.querySelector(".readout").textContent),
-  )
-  assert.match(await readout(), /^(<0\.1|\d+\.\d+)ms \/ move ·Rust$/)
+  await waitForReadout(page)
   await demo.getByRole("button", { name: "JS" }).click()
   await drag(".stat:nth-child(3)", 0, 30)
-  await page.waitForFunction(() =>
-    /^(<0\.1|\d+\.\d+)ms \/ move ·JS$/.test(
-      document.querySelector("movemode-demo").shadowRoot.querySelector(".readout").textContent,
-    ),
-  )
+  await waitForReadout(page)
   assert.equal(await demo.locator(".note").textContent(), "")
 
-  // The summaries name each kind of change, and the agent text holds the full lines.
-  const summaries = await demo.locator(".summaries li").allTextContents()
+  // The panel opens above the pill without moving it, and lists the changes as the agent gets them before the guide.
+  const pill = await demo.locator(".pill").boundingBox()
+  await toggle.click()
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true")
+  const panel = await demo.locator("#agent").boundingBox()
+  assert.deepEqual(await demo.locator(".pill").boundingBox(), pill)
   assert.ok(
-    summaries.some((line) => line.startsWith('h1 "Site') && line.includes("formatted as “Site **reports**")),
-    summaries.join("\n"),
+    panel.width <= 420 && panel.height <= 480 && panel.y >= 0 && panel.y + panel.height <= pill.y,
+    JSON.stringify(panel),
   )
+  const rows = demo.locator(".changes li")
+  const lines = await rows.locator("pre").allTextContents()
+  assert.equal(lines.length, 5, lines.join("\n"))
+  lines.forEach((line, i) => assert.ok(line.startsWith(`${i + 1}. Element: `), line))
+  for (const part of ["Formatting:", "Duplicated:", "Style: font-size", "Placed freely:"])
+    assert.ok(
+      lines.some((line) => line.includes(part)),
+      part,
+    )
   assert.ok(
-    summaries.some((line) => /^Duplicated article ".+ as 3rd of \d+$/.test(line)),
-    summaries.join("\n"),
+    await rows
+      .last()
+      .evaluate(
+        (row) =>
+          !!(row.compareDocumentPosition(row.getRootNode().querySelector(".guide")) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    "the guide comes after the changes",
   )
-  assert.ok(
-    summaries.some((line) => line.endsWith("styled font-size 20px")),
-    summaries.join("\n"),
-  )
-  const text = await demo.locator(".text").textContent()
-  for (const line of ["Formatting:", "Duplicated:", "Style: font-size", "Placed freely:"])
-    assert.ok(text.includes(line), line)
-  assert.ok(text.startsWith(`${summaries.length} changes made in Move`))
+  assert.ok(await demo.locator(".guide pre").isHidden(), "the guide starts folded")
 
-  // Copy for agent copies that text and says so in place.
+  // A change opens to its before and after pictures and a note, which travels with it.
+  const first = rows.first()
+  await first.getByRole("button", { name: "Before and after, and a note, for change 1" }).click()
+  await page.waitForFunction(
+    () => {
+      const shots = document
+        .querySelector("movemode-demo")
+        .shadowRoot.querySelectorAll(".changes li:first-child canvas")
+      return shots.length === 2 && [...shots].every((shot) => shot.width > 0 && shot.height > 0)
+    },
+    undefined,
+    { timeout: 15_000 },
+  )
+  for (const shot of await first.locator("canvas").all()) {
+    const r = await shot.boundingBox()
+    assert.ok(r.width > 0 && r.height > 0, JSON.stringify(r))
+  }
+  await first.getByRole("textbox", { name: "Note for the agent on change 1" }).fill("Keep it bold on phones too")
+  assert.ok((await first.locator("pre").textContent()).endsWith("\n   Reviewer's note: Keep it bold on phones too"))
+
+  // Escape folds the panel and puts focus back on its toggle.
+  await page.keyboard.press("Escape")
+  assert.ok(await demo.locator("#agent").isHidden())
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(
+    await page.evaluate(() => document.querySelector("movemode-demo").shadowRoot.activeElement?.dataset.do),
+    "changes",
+  )
+
+  // Copy for agent copies the guide, then the changes with the note, and says so in place.
   const copyButton = demo.locator("[data-do=copy]")
   const width = (await copyButton.boundingBox()).width
   await copyButton.click()
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text)
+  const text = await page.evaluate(() => navigator.clipboard.readText())
+  assert.ok(text.startsWith("5 changes made in Move"), text)
+  assert.ok(text.includes("\n\n1. Element: "))
+  assert.ok(text.includes("Reviewer's note: Keep it bold on phones too"))
+  for (const part of ["Formatting:", "Duplicated:", "Style: font-size", "Placed freely:"])
+    assert.ok(text.includes(part), part)
   assert.equal(await copyButton.locator(".stack>span:not([hidden])").textContent(), "Copied")
   assert.equal((await copyButton.boundingBox()).width, width)
 
-  // Stress adds 5,000 elements, a drag there still lands, and turning it off takes them and their changes away.
+  // Stress adds 5,000 elements, which the count says, a drag there still lands, and turning it off takes them and
+  // their changes away.
   const changes = await count()
+  const plain = await elements()
   await demo.getByRole("button", { name: "Stress" }).click()
   assert.equal(await page.evaluate(() => document.querySelectorAll("[data-stress] *").length), 5000)
-  await drag("[data-stress] > :nth-child(3) > :nth-child(40)", 30, 20)
-  assert.equal(await count(), `${summaries.length + 1} changes`)
-  await page.waitForFunction(() =>
-    /^(<0\.1|\d+\.\d+)ms \/ move ·JS$/.test(
-      document.querySelector("movemode-demo").shadowRoot.querySelector(".readout").textContent,
-    ),
+  await page.waitForFunction(
+    (n) =>
+      Number(document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", "")) >
+      n + 5000,
+    plain,
   )
+  await drag("[data-stress] > :nth-child(3) > :nth-child(40)", 30, 20)
+  assert.equal(await count(), "Changes 6")
+  await waitForReadout(page)
   await demo.getByRole("button", { name: "Stress" }).click()
   assert.equal(await page.evaluate(() => document.querySelectorAll("[data-stress]").length), 0)
   assert.equal(await count(), changes)
+  await page.waitForFunction(
+    (n) =>
+      Number(
+        document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", ""),
+      ) === n,
+    plain,
+  )
 
   assert.deepEqual(errors, [])
 })
 
-test("at 390px the pill, the agent panel and the style sheet stay inside the viewport", async () => {
-  const { page, demo, errors, click } = await open(390)
+test("at 390px the pill, the agent sheet and the style sheet stay inside the viewport", async () => {
+  const { page, demo, errors, click, toggle } = await open(390)
   const inside = async (locator) => {
     const r = await locator.boundingBox()
     assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 800, JSON.stringify(r))
     return r
   }
-  await inside(demo.locator(".pill"))
-  await inside(demo.locator(".agent"))
+  assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
+  const pill = await inside(demo.locator(".pill"))
+  assert.ok(pill.height <= 96, JSON.stringify(pill))
   for (const button of await demo.locator(".pill button").all())
     assert.ok((await button.boundingBox()).height >= 28, await button.getAttribute("data-do"))
-  await demo.locator(".agent .head").click()
-  await inside(demo.locator(".agent"))
-  await demo.locator(".agent .head").click()
-  await page.keyboard.press("Escape")
 
+  // The agent panel is a sheet above the pill.
+  await toggle.click()
+  const sheet = await inside(demo.locator("#agent"))
+  assert.ok(sheet.width >= 370 && sheet.y + sheet.height <= pill.y, JSON.stringify({ sheet, pill }))
+  await page.keyboard.press("Escape")
+  assert.ok(await demo.locator("#agent").isHidden())
+
+  // The style panel is a sheet at the bottom, and the pill rides above it.
   await click("h1")
   await page.keyboard.press("s")
-  const sheet = await inside(page.locator("move-mode .mv-panel"))
-  assert.deepEqual([sheet.x, sheet.width, sheet.y + sheet.height], [0, 390, 800])
+  const styles = await inside(page.locator("move-mode .mv-panel"))
+  assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, 800])
+  await page.waitForFunction(
+    (top) =>
+      document.querySelector("movemode-demo").shadowRoot.querySelector(".pill").getBoundingClientRect().bottom <= top,
+    styles.y,
+  )
+  await inside(demo.locator(".pill"))
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
 })
