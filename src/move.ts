@@ -144,7 +144,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dy: number
     slot: Slot | null
   } | null = null
-  let editing: { el: Element; finish: (keep: boolean) => void } | null = null
+  let editing: { el: Element; finish: (keep: boolean) => void; place: () => void } | null = null
   // `from` is what was selected before the first click of a double-click, so a second one climbs from there.
   let lastClick: { el: Element | null; at: number; from: Element | null } = { el: null, at: 0, from: null }
   let crumbs: Element[] = []
@@ -511,76 +511,345 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     env.say?.(`Deleted ${nameOf(el)}`)
   }
 
+  const MARKS: Record<string, string> = { strong: "strong,b", em: "em,i", u: "u", s: "s,del,strike", a: "a[href]" }
+  const MARKDOWN: [string, string, string][] = [
+    ["strong,b", "**", "**"],
+    ["em,i", "*", "*"],
+    ["u", "<u>", "</u>"],
+    ["s,del,strike", "~~", "~~"],
+    ["code", "`", "`"],
+  ]
+  /** The words as inline Markdown, and their shape: the marks with each run of words as `x`, so new words alone don't count as new formatting. */
+  function markdownOf(el: Element) {
+    let shape = ""
+    const walk = (node: Node): string => {
+      if (node.nodeType === 3) {
+        const words = (node.nodeValue ?? "").replace(/\s+/g, " ")
+        if (words.trim() && !shape.endsWith("x")) shape += "x"
+        return words.replace(/[\\*_`[\]~<]/g, "\\$&")
+      }
+      if (node.nodeType !== 1 || /^(script|style|template)$/i.test(node.nodeName)) return ""
+      // SAFETY: nodeType 1 is an element.
+      const it = node as Element
+      if (it.matches("br")) {
+        shape += "<br>"
+        return "<br>"
+      }
+      const href = it.matches("a[href]") ? it.getAttribute("href")!.replace(/[\s()]/g, encodeURIComponent) : null
+      const mark = MARKDOWN.find(([selector]) => it.matches(selector))
+      const open = href === null ? (mark?.[1] ?? "") : "["
+      const close = href === null ? (mark?.[2] ?? "") : `](${href})`
+      shape += open
+      const inner = Array.from(it.childNodes, walk).join("").replace(/\s+/g, " ")
+      shape += close
+      const [, lead, core, trail] = /^( ?)(.*?)( ?)$/s.exec(inner)!
+      return open && core ? lead + open + core + close + trail : inner
+    }
+    return [Array.from(el.childNodes, walk).join("").replace(/\s+/g, " ").trim().slice(0, 2000), shape] as const
+  }
+
   function editText(el: Element) {
     if (!editable(el) || editing) return
+    // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three can take focus.
+    const host = el as HTMLElement
     const before = Array.from(el.childNodes)
-    const from = textOf(el)
-    const live = doc.createTextNode(from)
-    el.replaceChildren(live)
-    const field = Object.assign(doc.createElement("textarea"), { className: "mv-field" })
-    field.value = from
-    field.rows = 1
-    field.spellcheck = false
-    field.setAttribute("aria-label", `Text of ${nameOf(el)}`)
-    const place = () => {
-      const style = getComputedStyle(el),
-        box = el.getBoundingClientRect()
-      const range = doc.createRange()
-      range.selectNodeContents(el)
-      const words = range.getBoundingClientRect()
-      const pad = (side: string) =>
-        parseFloat(style.getPropertyValue(`padding-${side}`)) +
-        parseFloat(style.getPropertyValue(`border-${side}-width`))
-      const inner = { left: box.left + pad("left"), right: box.right - pad("right") }
-      const lines = Math.round(words.height / (parseFloat(style.lineHeight) || words.height || 1))
-      const wraps = lines > 1
-      const left = wraps || !words.width ? inner.left : words.left,
-        top = words.height ? words.top : box.top + pad("top")
-      for (const name of [
-        "font",
-        "letter-spacing",
-        "word-spacing",
-        "text-transform",
-        "text-indent",
-        "line-height",
-        "direction",
-      ])
-        field.style.setProperty(name, style.getPropertyValue(name))
-      field.style.cssText += `;left:${left}px;top:${top}px;width:${wraps || !words.width ? inner.right - inner.left : words.width + 2}px;height:${Math.max(words.height, parseFloat(style.fontSize) * 1.2)}px;caret-color:${style.color};text-align:${wraps ? style.textAlign : "left"};white-space:${wraps ? "pre-wrap" : "pre"}`
+    const was = el.innerHTML
+    const attr = el.getAttribute("contenteditable")
+    el.replaceChildren(...before.map((node) => node.cloneNode(true)))
+    const kept = new Set(el.querySelectorAll("*"))
+    const hollow = new Set([...kept].filter((node) => !node.firstChild))
+    const breaks = getComputedStyle(el).display !== "inline"
+    const mod = /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl+"
+    const strip = make("div", "mv-format mv-float")
+    strip.setAttribute("role", "toolbar")
+    strip.setAttribute("aria-label", "Text formatting")
+    strip.innerHTML =
+      [
+        ["strong", "Bold", "B", "<b>B</b>"],
+        ["em", "Italic", "I", "<i>I</i>"],
+        ["u", "Underline", "U", "<u>U</u>"],
+        ["s", "Strikethrough", mod === "⌘" ? "⇧X" : "Shift+X", "<s>S</s>"],
+        [
+          "a",
+          "Link",
+          "K",
+          icon(
+            '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+          ),
+        ],
+      ]
+        .map(
+          ([mark, label, key, face]) =>
+            `<button type="button" data-mark="${mark}" aria-label="${label}" aria-pressed="false" title="${label} (${mod}${key})">${face}</button>`,
+        )
+        .join("") +
+      `<input type="url" aria-label="Link address" placeholder="Paste a link, or leave empty to remove it" spellcheck="false">`
+    const url = strip.querySelector("input")!
+    const buttons = strip.querySelectorAll("button")
+    buttons[4]!.disabled = !!el.closest("a")
+    let linking: Range | null = null
+
+    const markOf = (node: Node, kind: string) => {
+      const mark = (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest(MARKS[kind]!)
+      return mark && mark !== el && el.contains(mark) ? mark : null
     }
+    const current = () => {
+      const selection = getSelection()
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+      return range && el.contains(range.commonAncestorContainer) ? range.cloneRange() : null
+    }
+    const textsOf = (range: Range) => {
+      const texts: Text[] = []
+      const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null)
+        if (
+          node.length &&
+          range.intersectsNode(node) &&
+          !(node === range.startContainer && range.startOffset === node.length) &&
+          !(node === range.endContainer && range.endOffset === 0)
+        )
+          texts.push(node)
+      return texts
+    }
+    const on = (nodes: Node[], kind: string) => {
+      const words = nodes.filter((node) => node.textContent?.trim())
+      return nodes.length > 0 && (words.length ? words : nodes).every((node) => markOf(node, kind))
+    }
+    const show = (range: Range) => {
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+    }
+    const pressed = () => {
+      const range = current()
+      const nodes = !range ? [] : range.collapsed ? [range.startContainer] : textsOf(range)
+      for (const button of buttons) button.setAttribute("aria-pressed", String(on(nodes, button.dataset.mark!)))
+    }
+    const place = () => {
+      const r = el.getBoundingClientRect()
+      const w = strip.offsetWidth,
+        h = strip.offsetHeight
+      const top = r.top - h - 8 > 4 ? r.top - h - 8 : r.bottom + 8
+      strip.style.cssText = `left:${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - h - 4, top))}px`
+    }
+    const edited = () => {
+      place()
+      pressed()
+      redraw()
+    }
+    // Moves the selected words out of a mark, splitting it, and keeps the rest of it marked.
+    const unmark = (mark: Element, texts: Text[]) => {
+      const range = doc.createRange()
+      range.setStartAfter(texts.at(-1)!)
+      range.setEnd(mark, mark.childNodes.length)
+      const tail = mark.cloneNode(false)
+      tail.appendChild(range.extractContents())
+      range.setStartBefore(texts[0]!)
+      range.setEnd(mark, mark.childNodes.length)
+      mark.after(range.extractContents(), ...(tail.firstChild ? [tail] : []))
+      if (!mark.firstChild) mark.remove()
+    }
+    function format(kind: string, href = "", range = current()) {
+      if (!range) return
+      if (kind === "a" && range.collapsed) {
+        const link = markOf(range.startContainer, "a")
+        if (link) range.selectNodeContents(link)
+      }
+      if (range.collapsed) return
+      const { endContainer: last, endOffset: lastAt } = range
+      if (last.nodeType === 3 && lastAt > 0 && lastAt < (last as Text).length) (last as Text).splitText(lastAt)
+      const { startContainer: first, startOffset: firstAt } = range
+      if (first.nodeType === 3 && firstAt > 0 && firstAt < (first as Text).length)
+        range.setStartBefore((first as Text).splitText(firstAt))
+      const texts = textsOf(range)
+      if (!texts.length) return
+      const off = kind === "a" || on(texts, kind)
+      // A word can sit in two marks of a kind, as in <b><strong>, so this runs until none holds it.
+      for (let marks = off ? texts.map((text) => markOf(text, kind)) : []; marks.some(Boolean);) {
+        for (const mark of new Set(marks))
+          if (mark)
+            unmark(
+              mark,
+              texts.filter((text) => mark.contains(text)),
+            )
+        marks = texts.map((text) => markOf(text, kind))
+      }
+      if (kind === "a" ? href : !off)
+        for (const text of texts) {
+          const mark = doc.createElement(kind)
+          if (href) mark.setAttribute("href", href)
+          text.replaceWith(mark)
+          mark.append(text)
+        }
+      range.setStart(texts[0]!, 0)
+      range.setEnd(texts.at(-1)!, texts.at(-1)!.length)
+      show(range)
+      edited()
+    }
+    const openLink = () => {
+      const range = current()
+      if (!range || buttons[4]!.disabled) return
+      linking = range
+      url.value = markOf(range.startContainer, "a")?.getAttribute("href") ?? ""
+      strip.dataset.link = ""
+      place()
+      url.focus()
+      url.select()
+    }
+    const closeLink = (href?: string) => {
+      const range = linking
+      if (!range) return
+      linking = null
+      delete strip.dataset.link
+      host.focus({ preventScroll: true })
+      show(range)
+      if (href === undefined) place()
+      else format("a", href.trim(), range)
+    }
+    const insert = (node: Node) => {
+      const range = current()
+      if (!range) return
+      range.deleteContents()
+      range.insertNode(node)
+      range.setStartAfter(node)
+      range.collapse(true)
+      show(range)
+      edited()
+    }
+    // Only what Move made or emptied goes: the page's own markup stays as it was unless the reviewer changed it.
+    const tidy = () => {
+      for (const node of [...el.querySelectorAll("*")].reverse()) {
+        if (!node.firstChild && !hollow.has(node) && !/^(br|wbr)$/i.test(node.tagName) && !REPLACED.test(node.tagName))
+          node.remove()
+        else if (!kept.has(node)) {
+          const kind = Object.keys(MARKS).find((name) => node.matches(MARKS[name]!))
+          if (kind) node.removeAttribute("style")
+          if (kind && markOf(node.parentNode!, kind)) node.replaceWith(...node.childNodes)
+        }
+      }
+      const twin = (node: Element, next: ChildNode | null): next is Element =>
+        next instanceof Element &&
+        next.tagName === node.tagName &&
+        !(kept.has(node) && kept.has(next)) &&
+        next.attributes.length === node.attributes.length &&
+        Array.from(node.attributes).every((it) => next.getAttribute(it.name) === it.value)
+      for (const node of el.querySelectorAll("*"))
+        for (let next = node.nextSibling; twin(node, next); next = node.nextSibling) {
+          node.append(...next.childNodes)
+          next.remove()
+        }
+      el.normalize()
+    }
+    const blurred = () => {
+      if (!linking) finish(true)
+    }
+    const guard = (e: Event) => {
+      const target = e.target
+      if (!(target instanceof Node) || !el.contains(target)) {
+        if (e.type === "pointerdown" && target instanceof Element && !root.contains(target) && env.isPage(target)) {
+          e.preventDefault()
+          e.stopPropagation()
+          finish(true)
+        }
+        return
+      }
+      // The page's own handlers don't see the editing: no key, input, paste or click reaches them.
+      e.stopPropagation()
+      if (e.type === "click" || e.type === "drop") e.preventDefault()
+      else if (e.type === "paste") {
+        e.preventDefault()
+        insert(
+          doc.createTextNode(((e as ClipboardEvent).clipboardData?.getData("text/plain") ?? "").replace(/\s+/g, " ")),
+        )
+      } else if (e.type === "input") edited()
+      else if (e.type === "keydown") {
+        const key = e as KeyboardEvent
+        if (key.isComposing) return
+        const letter = key.key.toLowerCase()
+        const kind =
+          !(key.metaKey || key.ctrlKey) || key.altKey
+            ? undefined
+            : key.shiftKey
+              ? letter === "x"
+                ? "s"
+                : undefined
+              : ({ b: "strong", i: "em", u: "u", k: "a" } as Record<string, string>)[letter]
+        if (key.key === "Escape") finish(false)
+        else if (key.key === "Enter" && key.shiftKey && breaks) insert(doc.createElement("br"))
+        else if (key.key === "Enter") finish(true)
+        else if (kind === "a") openLink()
+        else if (kind) format(kind)
+        else return
+        key.preventDefault()
+      }
+    }
+    const GUARDED = [
+      "keydown",
+      "keypress",
+      "keyup",
+      "beforeinput",
+      "input",
+      "paste",
+      "drop",
+      "pointerdown",
+      "pointerup",
+      "mousedown",
+      "mouseup",
+      "click",
+      "dblclick",
+    ]
     const finish = (keep: boolean) => {
       if (editing?.el !== el) return
       editing = null
-      field.remove()
-      const to = one(field.value, 2000)
-      if (!keep || !to || to === from) el.replaceChildren(...before)
+      linking = null
+      for (const type of GUARDED) removeEventListener(type, guard, true)
+      doc.removeEventListener("selectionchange", pressed)
+      el.removeEventListener("blur", blurred)
+      strip.remove()
+      delete surface.dataset.editing
+      if (attr === null) el.removeAttribute("contenteditable")
+      else el.setAttribute("contenteditable", attr)
+      if (current()) getSelection()?.removeAllRanges()
+      if (keep) tidy()
+      if (!keep || !textOf(el) || el.innerHTML === was) el.replaceChildren(...before)
       else {
-        const after = doc.createTextNode(to)
-        el.replaceChildren(after)
-        commit({ el, kind: "text", undo: () => el.replaceChildren(...before), redo: () => el.replaceChildren(after) })
+        const after = Array.from(el.childNodes)
+        commit({
+          el,
+          kind: "text",
+          undo: () => el.replaceChildren(...before),
+          redo: () => el.replaceChildren(...after),
+        })
         env.say?.("Text changed")
       }
       redraw()
     }
-    field.addEventListener("input", () => {
-      live.data = field.value.replace(/\n/g, " ")
-      place()
-      redraw()
+    strip.addEventListener("mousedown", (e) => {
+      if (e.target !== url) e.preventDefault()
     })
-    field.addEventListener("keydown", (e) => {
+    strip.addEventListener("click", (e) => {
+      const kind = e.target instanceof Element ? e.target.closest("button")?.dataset.mark : undefined
+      if (kind === "a") openLink()
+      else if (kind) format(kind)
+    })
+    url.addEventListener("keydown", (e) => {
       e.stopPropagation()
-      if (e.key === "Enter" || e.key === "Escape") {
-        e.preventDefault()
-        finish(e.key === "Enter")
-      }
+      if (e.key !== "Enter" && e.key !== "Escape") return
+      e.preventDefault()
+      closeLink(e.key === "Enter" ? url.value : undefined)
     })
-    field.addEventListener("blur", () => finish(true))
-    editing = { el, finish }
-    root.append(field)
-    place()
-    field.focus()
-    field.select()
-    redraw()
+    url.addEventListener("blur", () => closeLink())
+    for (const type of GUARDED) addEventListener(type, guard, true)
+    doc.addEventListener("selectionchange", pressed)
+    el.addEventListener("blur", blurred)
+    editing = { el, finish, place }
+    surface.dataset.editing = ""
+    el.setAttribute("contenteditable", "plaintext-only")
+    root.append(strip)
+    host.focus({ preventScroll: true })
+    const all = doc.createRange()
+    all.selectNodeContents(el)
+    show(all)
+    edited()
   }
 
   const barName = bar.querySelector(".mv-name")!
@@ -657,6 +926,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     for (const el of peers) outline(el, "mv-sel")
     if (editing) {
+      editing.place()
       outline(editing.el, "mv-editing")
       return flush()
     }
@@ -1174,6 +1444,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             place: did(el, "move") && !gone ? placeOf(el) : null,
             box: gone ? null : pageBox(el),
             text: did(el, "text") ? textOf(el) : "",
+            format: did(el, "text") ? markdownOf(el) : null,
             gone,
             dx: shift?.dx ?? 0,
             dy: shift?.dy ?? 0,
@@ -1202,6 +1473,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const wasPlace = is.place ? placeOf(el) : null
       const retexted = did(el, "text")
       const wasText = textOf(el, retexted ? 2000 : 200)
+      const wasFormat = retexted ? markdownOf(el) : null
       const moved =
         !!wasPlace &&
         (wasPlace.parent !== is.place!.parent ||
@@ -1251,11 +1523,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             }
           : {}),
         ...(wasText !== is.text && retexted ? { text: { from: wasText, to: is.text } } : {}),
+        ...(wasFormat && is.format && wasFormat[1] !== is.format[1]
+          ? { format: { from: wasFormat[0], to: is.format[0] } }
+          : {}),
         ...(is.gone ? { removed: true as const } : {}),
         box: { before: pageBox(el), ...(is.gone ? {} : { after: is.box! }) },
         viewport: { w: innerWidth, h: innerHeight },
       }
-      return change.move || change.shift || change.text || change.removed ? [{ change, element: el }] : []
+      return change.move || change.shift || change.text || change.format || change.removed
+        ? [{ change, element: el }]
+        : []
     })
     for (const op of done) op.redo()
     scrollTo(at.x, at.y)
@@ -1369,6 +1646,10 @@ export const MOVE_CSS: string =
   ":is(.mv-input,.mv-seg button):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   ".mv-label{color:var(--mv-float-muted,light-dark(#737373,#a3a3a3));font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase}" +
   "@media(prefers-reduced-motion:reduce){.mv-seg button{transition:none}}" +
-  ".mv-field{position:fixed;box-sizing:content-box;margin:0;padding:0;border:0;outline:0;background:none;color:transparent;-webkit-text-fill-color:transparent;resize:none;overflow:hidden;pointer-events:auto}" +
-  ".mv-field::selection{background:color-mix(in oklab,var(--hi) 28%,transparent)}" +
-  "@media(prefers-reduced-motion:reduce){.mv-bar button{transition:none}}"
+  "@media(prefers-reduced-motion:reduce){.mv-bar button{transition:none}}" +
+  ".mv-surface[data-editing]{pointer-events:none}" +
+  ".mv-format{position:fixed;display:flex;align-items:center;gap:1px;padding:3px;pointer-events:auto;user-select:none}" +
+  ".mv-format button{all:unset;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;font:600 13px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}.mv-format button:disabled{opacity:.3;cursor:default}" +
+  ".mv-format button[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}.mv-format button:focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
+  ".mv-format svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
+  ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}"
