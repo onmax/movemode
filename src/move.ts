@@ -43,7 +43,10 @@ export type MoveTool = {
   published: <T>(read: () => Promise<T>) => Promise<T>
   /** Run snapping and the marquee through this engine from now on, or in plain JavaScript with `null`. */
   useEngine: (engine: MoveEngine | null) => void
-  /** Set one CSS property inline on an element as one undo step, as the style panel does. Ignores an invalid value. */
+  /**
+   * Set one CSS property inline on an element as one undo step, as the style panel does. Ignores an invalid value,
+   * and a name a change can't carry: only lowercase letters and dashes, up to 40.
+   */
   setStyle: (element: Element, prop: string, value: string) => void
   /** The computed values of the properties the style panel edits. */
   styleOf: (element: Element) => Record<string, string>
@@ -1083,7 +1086,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     endGesture(true)
   }
   function setStyle(el: Element, prop: string, value: string) {
-    if (!CSS.supports(prop, value)) return
+    if (!/^[a-z-]{1,40}$/.test(prop) || !CSS.supports(prop, value)) return
     endGesture(true)
     preview(prop, value, [el])
     endGesture(true)
