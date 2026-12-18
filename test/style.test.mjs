@@ -13,6 +13,19 @@ const panelBox = (read) =>
     return panel && !panel.hidden ? panel.getBoundingClientRect().toJSON() : null
   })
 const undo = (read) => read(() => window.tool.undo())
+const barBox = (read) =>
+  read(async () => {
+    await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+    return document.querySelector("my-review").shadowRoot.querySelector(".mv-bar").getBoundingClientRect().toJSON()
+  })
+/** The panel's rect next to the bar's: the gap between them, and whether they overlap. */
+const attached = async (read) => {
+  const bar = await barBox(read)
+  const panel = await panelBox(read)
+  const gap = panel.top >= bar.bottom ? panel.top - bar.bottom : bar.top - panel.bottom
+  const across = panel.left < bar.right && bar.left < panel.right
+  return { bar, panel, gap, across }
+}
 
 async function styling(run, html = PAGE) {
   await withFrame(async (frame) => {
@@ -21,6 +34,73 @@ async function styling(run, html = PAGE) {
     await run(frame)
   }, html)
 }
+
+test("the panel is folded until the bar's style button opens it, right under the bar, and it follows the selection", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.evaluate(() => (document.querySelector("iframe").style.height = "800px"))
+    await page.mouse.click(P1.x, P1.y)
+    assert.equal(await panelBox(read), null, "folded by default, also on a wide screen")
+    await page.frames()[1].locator(".mv-bar [data-do=style]").click()
+    for (const selector of ["#p1", "#abs"]) {
+      if (selector !== "#p1") await read((s) => window.tool.select(document.querySelector(s)), selector)
+      const { bar, panel, gap, across } = await attached(read)
+      assert.ok(gap >= 0 && gap <= 12 && across, `${selector} ${JSON.stringify({ bar, panel })}`)
+      assert.ok(panel.top >= bar.bottom, "it opens under the bar")
+    }
+  })
+})
+
+test("near the bottom of the screen the panel opens over the bar, without covering it", async () => {
+  const html = PAGE.replace("</body>", '<p id="low" style="position:absolute;left:20px;top:560px">Low</p></body>')
+  await styling(async ({ read }) => {
+    await read(() => window.tool.select(document.querySelector("#low")))
+    const { bar, panel, gap, across } = await attached(read)
+    assert.ok(gap >= 0 && gap <= 12 && across && panel.bottom <= bar.top, JSON.stringify({ bar, panel }))
+    assert.ok(panel.top >= 0)
+  }, html)
+})
+
+test("Escape, the style button and the close button fold the panel", async () => {
+  await styling(async ({ page, read }) => {
+    const frame = page.frames()[1]
+    const button = frame.locator(".mv-bar [data-do=style]")
+    await page.keyboard.press("Escape")
+    assert.equal(await panelBox(read), null)
+    assert.equal(await button.getAttribute("aria-expanded"), "false")
+    assert.ok(await barBox(read).then((bar) => bar.width > 0), "the first Escape keeps the selection")
+    await button.click()
+    assert.ok(await panelBox(read))
+    await button.click()
+    assert.equal(await panelBox(read), null)
+    await button.click()
+    await frame.getByRole("button", { name: "Close the style panel" }).click()
+    assert.equal(await panelBox(read), null)
+    await button.click()
+    await frame.getByRole("group", { name: "Text align" }).getByText("center").focus()
+    await page.keyboard.press("Escape")
+    assert.equal(await panelBox(read), null)
+    assert.equal(await read(() => document.querySelector("my-review").shadowRoot.activeElement?.dataset.do), "style")
+  })
+})
+
+test("the panel has no size or spacing fields: those are edited on the canvas", async () => {
+  await styling(async ({ read }) => {
+    await read(() => window.tool.select(document.querySelector("#row")))
+    const labels = await read(() =>
+      Array.from(
+        document
+          .querySelector("my-review")
+          .shadowRoot.querySelectorAll(".mv-panel :is(input,select,button,h3,[role=group])"),
+        (el) => el.getAttribute("aria-label") ?? el.textContent,
+      ),
+    )
+    for (const gone of ["Width", "Height", "Padding", "Margin", "Size", "Spacing", "Padding on each side"])
+      assert.ok(!labels.includes(gone), gone)
+    assert.ok(labels.includes("Gap"))
+    assert.equal((await read(() => window.tool.styleOf(document.querySelector("#a")))).width, "100px")
+  })
+})
 
 test("the bar button and S open and close the panel, and aria-expanded follows", async () => {
   await withFrame(async ({ page, read }) => {
@@ -105,20 +185,20 @@ test("with two elements selected, differing values show Mixed and one commit set
     await page.mouse.click(ABS.x, ABS.y)
     await page.keyboard.up("Shift")
     await page.keyboard.press("s")
-    const width = field(page, "Width")
-    assert.equal(await width.inputValue(), "")
-    assert.equal(await width.getAttribute("placeholder"), "Mixed")
-    await width.fill("80")
+    const fill = field(page, "Background color")
+    assert.equal(await fill.inputValue(), "")
+    assert.equal(await fill.getAttribute("placeholder"), "Mixed")
+    await fill.fill("#ff0000")
     await page.keyboard.press("Enter")
-    assert.equal(await styleAttr(read, "#a"), "width: 80px;")
-    assert.equal(await styleAttr(read, "#abs"), "width: 80px;")
-    assert.equal(await width.inputValue(), "80px")
+    assert.equal(await styleAttr(read, "#a"), "background-color: rgb(255, 0, 0);")
+    assert.equal(await styleAttr(read, "#abs"), "background-color: rgb(255, 0, 0);")
+    assert.equal(await fill.inputValue(), "#ff0000")
     const all = await changes()
     assert.deepEqual(
       all.map((change) => [change.target.selector, change.style]),
       [
-        ["#a", [{ prop: "width", from: "100px", to: "80px" }]],
-        ["#abs", [{ prop: "width", from: "50px", to: "80px" }]],
+        ["#a", [{ prop: "background-color", from: "#dddddd", to: "#ff0000" }]],
+        ["#abs", [{ prop: "background-color", from: "#cccccc", to: "#ff0000" }]],
       ],
     )
     await undo(read)
@@ -151,24 +231,6 @@ test("undo, redo, revert and reset put the style attribute back exactly", async 
     await read(() => window.tool.reset())
     assert.equal(await outer(), before)
   }, html)
-})
-
-test("padding is one linked field that opens to four sides, recorded as the shorthand until the sides differ", async () => {
-  await styling(async ({ page, changes }) => {
-    await field(page, "Padding").fill("20")
-    await page.keyboard.press("Enter")
-    assert.deepEqual((await changes())[0].style, [{ prop: "padding", from: "0px", to: "20px" }])
-    await field(page, "Padding on each side").click()
-    assert.equal(await field(page, "Padding").isVisible(), false)
-    await field(page, "Padding top").fill("30")
-    await page.keyboard.press("Enter")
-    assert.deepEqual((await changes())[0].style, [
-      { prop: "padding-top", from: "0px", to: "30px" },
-      { prop: "padding-right", from: "0px", to: "20px" },
-      { prop: "padding-bottom", from: "0px", to: "20px" },
-      { prop: "padding-left", from: "0px", to: "20px" },
-    ])
-  })
 })
 
 test("a value set back to where it started leaves no entry", async () => {
@@ -272,16 +334,16 @@ test("clicks and keys inside the panel do not reach the page or change the selec
 })
 
 test("the panel shows lengths to one decimal and a clear color as transparent, and the record keeps the exact value", async () => {
-  const html = PAGE.replace('<p id="p1">', '<p id="p1" style="width:139.875px;height:30.015625px">')
+  const html = PAGE.replace('<p id="p1">', '<p id="p1" style="letter-spacing:1.375px;line-height:30.015625px">')
   await withFrame(async ({ page, read, changes }) => {
     await page.mouse.click(A.x, A.y)
     await page.keyboard.press("s")
     await read(() => window.tool.select(document.querySelector("#p1")))
-    assert.equal(await field(page, "Width").inputValue(), "139.9px")
-    assert.equal(await field(page, "Height").inputValue(), "30px")
-    await field(page, "Height").fill("40")
+    assert.equal(await field(page, "Tracking").inputValue(), "1.4px")
+    assert.equal(await field(page, "Line height").inputValue(), "30px")
+    await field(page, "Line height").fill("40")
     await page.keyboard.press("Enter")
-    assert.deepEqual((await changes())[0].style, [{ prop: "height", from: "30.02px", to: "40px" }])
+    assert.deepEqual((await changes())[0].style, [{ prop: "line-height", from: "30.02px", to: "40px" }])
     await read(() => window.tool.select(document.querySelector("#col")))
     assert.equal(await field(page, "Background color").inputValue(), "transparent")
     assert.equal(await field(page, "Background color picker").getAttribute("data-clear"), "")

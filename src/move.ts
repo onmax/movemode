@@ -123,13 +123,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   bar.setAttribute("role", "toolbar")
   bar.setAttribute("aria-label", "Selected element")
   bar.innerHTML =
-    `<span class="mv-name"></span><i></i>` +
+    `<span class="mv-name"><span aria-current="location"></span></span><i></i>` +
     `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
     `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
     `<button type="button" data-do="style" aria-label="Style" aria-expanded="false" title="Style (S)" aria-keyshortcuts="S">${icon('<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>')}</button>` +
-    `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>')}</button>` +
+    `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>')}</button>` +
     `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
   root.append(surface, fx, bar)
 
@@ -169,7 +169,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let editing: { el: Element; finish: (keep: boolean) => void; place: () => void } | null = null
   // `from` is what was selected before the first click of a double-click, so a second one climbs from there.
   let lastClick: { el: Element | null; at: number; from: Element | null } = { el: null, at: 0, from: null }
-  let crumbs: Element[] = []
   let frame = 0
   let scroller = 0
   let rev = 0
@@ -958,7 +957,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     label: string
     /** The accessible name, when the label alone is too short. */
     name?: string
-    kind: "num" | "color" | "seg" | "pick" | "box"
+    kind: "num" | "color" | "seg" | "pick"
     /** What the field shows in place of its label: SVG paths, or a letter or two. */
     glyph?: string
     when?: (el: Element) => boolean
@@ -999,25 +998,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           '<path d="M4 3h16"/><rect x="6" y="7" width="5" height="12" rx="1"/><rect x="13" y="7" width="5" height="7" rx="1"/>',
         when: laidOut,
       },
-    ],
-    Spacing: [
-      {
-        prop: "padding",
-        label: "Padding",
-        kind: "box",
-        glyph: '<rect x="3" y="3" width="18" height="18" rx="3"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
-      },
-      {
-        prop: "margin",
-        label: "Margin",
-        kind: "box",
-        glyph:
-          '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/>',
-      },
-    ],
-    Size: [
-      { prop: "width", label: "Width", kind: "num", glyph: "W" },
-      { prop: "height", label: "Height", kind: "num", glyph: "H" },
     ],
     Typography: [
       {
@@ -1222,19 +1202,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       })
       .slice(0, 24)
   }
+  // Sized and spaced on the canvas rather than in the panel, and still read by `styleOf`.
+  const BOXED = ["width", "height", "padding", "margin"]
   const computedOf = (el: Element) => {
     const style = getComputedStyle(el)
     return Object.fromEntries(
-      Object.values(FIELDS)
-        .flat()
-        .flatMap(({ prop }) => [prop, ...longhands(prop)])
+      [...Object.values(FIELDS).flatMap((fields) => fields.map(({ prop }) => prop)), ...BOXED]
+        .flatMap((prop) => [prop, ...longhands(prop)])
         .map((prop) => [prop, style.getPropertyValue(prop)]),
     )
   }
 
   const panelOn = env.panel !== false
-  let panelOpen = innerWidth >= 1024
-  let panelAt: { x: number; y: number } | null = null
+  // The panel folds into the bar's style button, and opens attached to the bar.
+  let panelOpen = false
   const tag = <K extends keyof HTMLElementTagNameMap>(name: K, className = "", attrs: Record<string, string> = {}) => {
     const node = doc.createElement(name)
     node.className = className
@@ -1245,12 +1226,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   panel.hidden = true
   panel.innerHTML =
     `<header><b>Style</b><span></span><button type="button" class="mv-tool" aria-label="Close the style panel" title="Close (S)">${icon('<path d="M18 6 6 18M6 6l12 12"/>')}</button></header>` +
-    `<div class="mv-panel-body"><p>Select an element to edit its style.</p></div>`
+    `<div class="mv-panel-body"></div>`
   const panelHead = panel.querySelector("header")!
   const panelName = panelHead.querySelector("span")!
   const panelBody = panel.querySelector<HTMLElement>(".mv-panel-body")!
-  const panelHint = panelBody.querySelector("p")!
-  const styleButton = bar.querySelector("[data-do=style]")!
+  const styleButton = bar.querySelector<HTMLElement>("[data-do=style]")!
   if (panelOn) root.append(panel)
   else styleButton.remove()
 
@@ -1355,7 +1335,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     ).split(" ")
     return value === null || options.includes(value) ? options : [value, ...options]
   }
-  const expanded = new Set<string>()
   // A control reads every value it shows first and returns what writes them, so that the panel reads the page's
   // styles once and lays itself out once.
   type Control = {
@@ -1474,64 +1453,22 @@ export function createMoveTool(env: MoveEnv): MoveTool {
               }
           }
         }
-      } else {
-        const box = fieldBox(row, field)
-        const linked = textInput(field, prop, name)
-        const sides = longhands(prop).map((long, i) => {
-          const input = textInput(field, long, `${name} ${SIDES[i]}`)
-          input.title = SIDES[i]!
-          return input
-        })
-        const toggle = tag("button", "mv-tool", {
-          type: "button",
-          "aria-label": `${name} on each side`,
-          "aria-pressed": "false",
-          title: "Each side",
-        })
-        toggle.innerHTML = icon('<path d="M8 4h8M8 20h8M4 8v8M20 8v8"/>')
-        toggle.addEventListener("click", () => {
-          if (!expanded.delete(prop)) expanded.add(prop)
-          fillPanel()
-        })
-        box.append(linked, ...sides, toggle)
-        scrub(box.firstChild as HTMLElement, linked, field)
-        control.read = (styles) => {
-          const open = expanded.has(prop)
-          const all = common(styles, prop)
-          const each = longhands(prop).map((long) => common(styles, long))
-          return () => {
-            toggle.setAttribute("aria-pressed", String(open))
-            if (row.hasAttribute("data-wide") !== open) row.toggleAttribute("data-wide", open)
-            linked.hidden = open
-            fillInput(linked, all)
-            sides.forEach((input, i) => {
-              input.hidden = !open
-              fillInput(input, each[i]!)
-            })
-          }
-        }
       }
     }
   }
 
-  // What the panel shows: it reads the page again only when the selection, the page or the open sides change.
-  let panelFor: { els: Element[]; rev: number; open: string } | null = null
+  // What the panel shows: it reads the page again only when the selection or the page changes.
+  let panelFor: { els: Element[]; rev: number } | null = null
   function fillPanel() {
     if (!panelOn) return
     if (styleButton.getAttribute("aria-expanded") !== String(panelOpen))
       styleButton.setAttribute("aria-expanded", String(panelOpen))
-    if (panel.hidden !== (!active || !panelOpen)) panel.hidden = !panel.hidden
+    if (panel.hidden !== (!active || !panelOpen || !selected)) panel.hidden = !panel.hidden
     if (panel.hidden) return void (panelFor = null)
-    const els = targets(),
-      open = [...expanded].join()
-    if (
-      panelFor?.rev === rev &&
-      panelFor.open === open &&
-      panelFor.els.length === els.length &&
-      panelFor.els.every((el, i) => el === els[i])
-    )
+    const els = targets()
+    if (panelFor?.rev === rev && panelFor.els.length === els.length && panelFor.els.every((el, i) => el === els[i]))
       return
-    panelFor = { els, rev, open }
+    panelFor = { els, rev }
     const styles = els.map((el) => getComputedStyle(el))
     const fits = new Map<(el: Element) => boolean, boolean>()
     const writes = controls.map(({ when, read }) => {
@@ -1541,7 +1478,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const show = (el: HTMLElement, on: boolean) => {
       if (el.hidden === on) el.hidden = !on
     }
-    show(panelHint, !els.length)
     const name = !selected ? "" : peers.length ? `${els.length} elements` : nameOf(selected)
     if (panelName.textContent !== name) panelName.textContent = name
     for (const [i, { row }] of controls.entries()) {
@@ -1549,17 +1485,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       writes[i]?.()
     }
     for (const section of sections) show(section, !!section.querySelector(".mv-field:not([hidden])"))
-    placePanel()
-  }
-  function placePanel() {
-    if (panel.hidden || !panelAt || innerWidth < 640) return
-    const w = panel.offsetWidth,
-      h = panel.offsetHeight
-    panelAt = {
-      x: Math.max(12, Math.min(innerWidth - w - 12, panelAt.x)),
-      y: Math.max(12, Math.min(innerHeight - h - 12, panelAt.y)),
-    }
-    panel.style.cssText = `left:${panelAt.x}px;top:${panelAt.y}px;right:auto`
+    redraw()
   }
   function togglePanel() {
     endGesture(true)
@@ -1567,31 +1493,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     fillPanel()
     redraw()
   }
-  /** Where the bar goes so that the panel, at `p`, doesn't cover it. */
-  function besidePanel(p: DOMRect | null, x: number, y: number, w: number, h: number): [number, number] {
-    if (!p) return [x, y]
-    if (x >= p.right || x + w <= p.left || y >= p.bottom || y + h <= p.top) return [x, y]
-    if (p.width >= innerWidth - 8) return [x, Math.max(4, p.top - h - 8)]
-    return [p.left - w - 8 >= 4 ? p.left - w - 8 : Math.min(innerWidth - w - 4, p.right + 8), y]
+  /** Folds the panel from inside it, and gives the focus back to the button that opens it. */
+  function foldPanel() {
+    togglePanel()
+    if (!bar.hidden) styleButton.focus()
   }
-  let grab: { dx: number; dy: number } | null = null
-  panelHead.addEventListener("pointerdown", (e) => {
-    if (e.button || innerWidth < 640 || (e.target instanceof Element && e.target.closest("button"))) return
-    const r = panel.getBoundingClientRect()
-    grab = { dx: e.clientX - r.left, dy: e.clientY - r.top }
-    panelHead.setPointerCapture(e.pointerId)
-  })
-  panelHead.addEventListener("pointermove", (e) => {
-    if (!grab) return
-    panelAt = { x: e.clientX - grab.dx, y: e.clientY - grab.dy }
-    placePanel()
-    redraw()
-  })
-  for (const type of ["pointerup", "pointercancel"]) panelHead.addEventListener(type, () => (grab = null))
-  panelHead.querySelector("button")!.addEventListener("click", togglePanel)
+  /** Where the bar goes so that the bottom sheet `p` doesn't cover it. */
+  function aboveSheet(p: DOMRect | null, x: number, y: number, h: number): [number, number] {
+    if (!p || y >= p.bottom || y + h <= p.top) return [x, y]
+    return [x, Math.max(4, p.top - h - 8)]
+  }
+  panelHead.querySelector("button")!.addEventListener("click", foldPanel)
   panel.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && e.target instanceof HTMLElement && !(e.target instanceof HTMLInputElement))
-      e.target.blur()
+    if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) foldPanel()
   })
   panel.addEventListener(
     "wheel",
@@ -1620,7 +1534,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   ])
     panel.addEventListener(type, (e) => e.stopPropagation())
 
-  const barName = bar.querySelector(".mv-name")!
+  const barHere = bar.querySelector<HTMLElement>(".mv-name [aria-current]")!
   const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
   // What the bar last showed, so that it is written again only when that changes.
   let barShown: typeof barFor = null
@@ -1736,26 +1650,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return flush()
     }
     const info = barOf(selected)
-    const { path, trail } = info
+    const { name } = info
     // Every read comes before the first write, so that the frame lays out once.
     const p = panel.hidden ? null : panel.getBoundingClientRect()
-    crumbs = path
-    if (barShown?.trail !== trail) {
-      const refocus = !!barName.querySelector(":focus-visible")
-      barName.replaceChildren()
-      for (const [at, el] of path.entries()) {
-        const crumb = Object.assign(doc.createElement("button"), { type: "button", textContent: nameOf(el) })
-        crumb.title = `Select ${crumb.textContent}`
-        crumb.dataset.at = String(at)
-        const sep = Object.assign(make("span", "mv-sep"), { textContent: "›" })
-        sep.setAttribute("aria-hidden", "true")
-        barName.append(crumb, sep)
-      }
-      const here = Object.assign(make("span", ""), { textContent: nameOf(selected), title: nameOf(selected) })
-      here.setAttribute("aria-current", "location")
-      barName.append(here)
-      if (refocus) barName.querySelector<HTMLElement>("button:last-of-type")?.focus()
-    }
+    // The panel's height with nothing cut, as a room smaller than the panel last frame may have cut it.
+    const ph = p ? p.height - panelBody.clientHeight + panelBody.scrollHeight : 0
+    if (barShown?.name !== name) Object.assign(barHere, { textContent: name, title: name })
     if (barShown !== info) {
       barShown = info
       for (const button of barButtons) {
@@ -1766,25 +1666,34 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (bar.dataset.axis !== axis) bar.dataset.axis = axis
     }
     bar.hidden = false
-    // A size not measured yet is the one read after a write: the new path in the bar.
-    const [bw, bh] = sizeOf(bar, `b${trail}`)
+    // A size not measured yet is the one read after a write: the new name in the bar.
+    const [bw, bh] = sizeOf(bar, `b${name}`)
     flush()
     const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
-    const [left, at] = besidePanel(
-      p,
+    const sheet = innerWidth < 640
+    const [left, at] = aboveSheet(
+      sheet ? p : null,
       Math.max(4, Math.min(innerWidth - bw - 4, r.left)),
       Math.max(4, Math.min(innerHeight - bh - 4, top)),
-      bw,
       bh,
     )
     bar.style.cssText = `left:${left}px;top:${at}px`
+    if (p && !sheet) {
+      // The panel hangs under the bar, or over it when there is more room above, and never covers it.
+      const below = innerHeight - (at + bh + 8) - 4,
+        above = at - 8 - 4
+      const room = Math.max(below, above)
+      const h = Math.min(ph, room)
+      const y = below >= ph || below >= above ? at + bh + 8 : at - 8 - h
+      const x = Math.max(4, Math.min(innerWidth - p.width - 4, left))
+      panel.style.cssText = `left:${x}px;top:${y}px;right:auto;max-height:${room}px`
+    }
   }
   // What the bar shows for the selection: read again only when the selection or the page changes.
   let barFor: {
     el: Element
     rev: number
-    path: Element[]
-    trail: string
+    name: string
     across: boolean
     able: Record<string, boolean>
   } | null = null
@@ -1794,13 +1703,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const first = nextFlow(parent?.firstElementChild ?? null)
     const second = first && nextFlow(first.nextElementSibling)
     const inFlow = !!second && (el === first || el === second || isFlow(el))
-    const path: Element[] = []
-    for (let up = parent; path.length < 3 && movable(up); up = up.parentElement) path.unshift(up)
     barFor = {
       el,
       rev,
-      path,
-      trail: [...path, el].map(nameOf).join(" › "),
+      name: nameOf(el),
       across: !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4,
       able: {
         parent: movable(parent),
@@ -2135,17 +2041,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   bar.addEventListener("click", (e) => {
     const button = e.target instanceof Element ? e.target.closest("button") : null
     if (!button || !selected) return
-    const { at, do: name } = button.dataset
-    if (at) {
-      hovered = null
-      return select(crumbs[+at]!)
-    }
-    acts[name!]!(selected)
+    if (button.dataset.do === "parent") hovered = null
+    acts[button.dataset.do!]!(selected)
   })
-  // A crumb under the pointer or the focus outlines the element it selects.
+  // The parent button under the pointer or the focus outlines the element it selects.
   const point = (e: Event) => {
-    const at = !e.type.endsWith("out") && e.target instanceof HTMLElement ? e.target.dataset.at : undefined
-    const el = at ? crumbs[+at]! : null
+    const up =
+      !e.type.endsWith("out") && e.target instanceof Element && !!e.target.closest("[data-do=parent]:not(:disabled)")
+    const el = up && selected ? selected.parentElement : null
     if (el === hovered) return
     hovered = el
     redraw()
@@ -2166,6 +2069,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const mod = e.metaKey || e.ctrlKey
     let used = true
     if (inBar && e.key === "Escape") from.blur()
+    else if (e.key === "Escape" && panelOn && panelOpen && selected && !peers.length && !drag) togglePanel()
     else if (e.key === "Escape") {
       press = marquee = null
       redraw()
@@ -2456,7 +2360,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (e?.type === "resize") {
       sizes.clear()
       barFor = null
-      placePanel()
     }
     if (selected || hovered || drag || marquee || editing || glides.size) redraw()
   }
@@ -2529,14 +2432,11 @@ export const MOVE_CSS: string =
   ".mv-bar button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}" +
   ":is(.mv-bar,.mv-seg) button:not(:disabled):active{scale:.96}:is(.mv-bar,.mv-seg) button:disabled{opacity:.5;cursor:default}" +
   ".mv-bar svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.mv-bar[data-axis=x] [data-do=earlier] svg,.mv-bar[data-axis=x] [data-do=later] svg{rotate:-90deg}" +
-  // The path to the selection: ancestors give way to the selected element's own name when the bar runs out of room.
+  // The selected element's own name.
   ".mv-name{display:flex;align-items:center;min-width:0;padding:0 2px;font:500 11px/28px ui-monospace,SFMono-Regular,Menlo,monospace}" +
   ".mv-name>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-  ".mv-name button{display:block;flex:0 100 auto;min-width:28px;max-width:12rem;padding:0 6px;border-radius:6px;font:inherit}" +
   ".mv-name [aria-current]{flex:0 1 auto;max-width:16rem;padding:0 6px;color:var(--mv-pill-ink-hover,#fafafa)}" +
-  ".mv-sep{flex:none;opacity:.45}.mv-bar i{flex:none;width:4px}" +
-  // On a phone the ancestors would overprint each other: the selected name stays, and the parent button climbs.
-  "@media(max-width:640px){.mv-name>:not([aria-current]){display:none}}" +
+  ".mv-bar i{flex:none;width:4px}" +
   // A floating surface for panels next to the bar. It follows the color scheme: light-dark() reads --mv-scheme.
   ".mv-float{--mv-ring:var(--mv-float-ring,light-dark(rgb(0 0 0/10%),rgb(255 255 255/10%)));box-sizing:border-box;border-radius:12px;background:var(--mv-float-bg,light-dark(#fff,#171717));color:var(--mv-float-ink,light-dark(#404040,#e5e5e5));box-shadow:0 0 0 1px var(--mv-ring),var(--mv-float-shadow,0 4px 6px -1px rgb(0 0 0/10%),0 2px 4px -2px rgb(0 0 0/10%));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto}" +
   ".mv-input{box-sizing:border-box;height:28px;margin:0;padding:0 8px;border:1px solid var(--mv-ring);border-radius:6px;background:none;color:inherit;font:400 12px/26px ui-sans-serif,system-ui,sans-serif;outline:0}" +
@@ -2553,11 +2453,11 @@ export const MOVE_CSS: string =
   ".mv-format button[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}.mv-format button:focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   ".mv-format svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
   ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}" +
-  // The style panel floats at the right edge, and is a bottom sheet on a narrow screen.
+  // The style panel hangs from the selection bar, and is a bottom sheet on a narrow screen.
   ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));--mv-field:var(--mv-float-field,color-mix(in oklab,currentColor 6%,transparent));--mv-chip:var(--mv-float-chip,light-dark(#fff,rgb(255 255 255/14%)));position:fixed;top:12px;right:12px;display:flex;flex-direction:column;width:240px;max-height:calc(100vh - 24px);overflow:hidden;user-select:none}.mv-panel[hidden],.mv-panel [hidden]{display:none}" +
-  ".mv-panel header{display:flex;flex:none;align-items:center;gap:6px;height:44px;padding:0 8px 0 12px;box-shadow:inset 0 -1px var(--mv-ring);cursor:grab;touch-action:none}.mv-panel header:active{cursor:grabbing}" +
+  ".mv-panel header{display:flex;flex:none;align-items:center;gap:6px;height:44px;padding:0 8px 0 12px;box-shadow:inset 0 -1px var(--mv-ring)}" +
   ".mv-panel header b{color:var(--mv-strong);font-weight:600}.mv-panel header span{flex:1;min-width:0;overflow:hidden;color:var(--mv-muted);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}" +
-  ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;scrollbar-width:thin}.mv-panel-body>p{margin:0;padding:16px 0;color:var(--mv-muted)}" +
+  ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;scrollbar-width:thin}" +
   ".mv-panel section{padding:8px 0 10px}.mv-panel section~section{box-shadow:inset 0 1px var(--mv-ring)}" +
   ".mv-panel h3{margin:0 0 6px;color:var(--mv-strong);font:600 11px/16px ui-sans-serif,system-ui,sans-serif}" +
   ".mv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}.mv-field{display:flex;min-width:0}.mv-field[data-wide]{grid-column:1/-1}" +
@@ -2578,4 +2478,4 @@ export const MOVE_CSS: string =
   "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong,inherit)}}.mv-tool[aria-pressed=true]{background:var(--mv-float-pressed,color-mix(in oklab,currentColor 9%,transparent));color:var(--mv-strong,inherit)}" +
   ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   "@media(prefers-reduced-motion:reduce){.mv-tool,.mv-in{transition:none}}" +
-  "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh;border-radius:12px 12px 0 0}.mv-panel header{cursor:default}}"
+  "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh!important;border-radius:12px 12px 0 0}}"

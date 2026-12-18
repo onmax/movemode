@@ -35,27 +35,26 @@ const boxOf = (read, selector) =>
     const r = document.querySelector(s).getBoundingClientRect()
     return [r.left, r.top, r.width, r.height].map(Math.round)
   }, selector)
-const crumb = (page, name) => page.frames()[1].locator(".mv-name button", { hasText: name })
 
-test("the bar shows the path to the selection, and a crumb outlines and selects its element", async () => {
+test("the bar names only the selection, and its parent button outlines and selects the parent", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(A.x, A.y)
-    assert.deepEqual(await drawn(read).then(({ crumbs, current }) => [...crumbs, current]), [
-      "main",
-      "section#free.card",
-      "div#row",
+    const shown = await drawn(read)
+    assert.equal(shown.current, "div#a")
+    assert.deepEqual(shown.crumbs, [])
+    assert.equal(
+      await read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-name").textContent),
       "div#a",
-    ])
+    )
 
-    await crumb(page, "section#free.card").hover()
+    const parent = page.frames()[1].locator(".mv-bar [data-do=parent]")
+    await parent.hover()
     const hovering = await drawn(read)
-    assert.deepEqual(hovering.hover, [await boxOf(read, "#free")])
-    assert.ok(hovering.tags.includes("section#free.card"))
+    assert.deepEqual(hovering.hover, [await boxOf(read, "#row")])
+    assert.ok(hovering.tags.includes("div#row"))
 
-    await crumb(page, "div#row").click()
-    const after = await drawn(read)
-    assert.equal(after.current, "div#row")
-    assert.deepEqual(after.crumbs, ["main", "section#free.card"])
+    await parent.click()
+    assert.equal((await drawn(read)).current, "div#row")
   }, NESTED)
 })
 
@@ -139,17 +138,20 @@ test("on a 320px wide screen the bar stays inside the viewport", async () => {
   }, NESTED)
 })
 
-test("on a phone the path shows the selected name alone, so crumbs never overprint", async () => {
+test("duplicate shows a square with a plus, not the copy icon of two squares", async () => {
   await withFrame(async ({ page, read }) => {
-    await page.setViewportSize({ width: 390, height: 800 })
-    await page.mouse.click(P1.x, P1.y)
-    await drawn(read)
-    const shown = await read(() => {
-      const root = document.querySelector("my-review").shadowRoot
-      return [...root.querySelectorAll(".mv-name > *")]
-        .filter((el) => el.getClientRects().length)
-        .map((el) => el.hasAttribute("aria-current"))
+    await page.mouse.click(A.x, A.y)
+    const button = await read(() => {
+      const it = document.querySelector("my-review").shadowRoot.querySelector("[data-do=duplicate]")
+      return {
+        svg: it.querySelector("svg").innerHTML,
+        label: it.getAttribute("aria-label"),
+        keys: it.getAttribute("aria-keyshortcuts"),
+      }
     })
-    assert.deepEqual(shown, [true])
-  }, NESTED)
+    assert.doesNotMatch(button.svg, /M4 16a2 2 0 0 1-2-2V4/)
+    assert.equal(button.svg.match(/<rect/g).length, 1)
+    assert.match(button.svg, /M12 8v8M8 12h8/)
+    assert.deepEqual([button.label, button.keys], ["Duplicate", "Meta+D Control+D"])
+  })
 })

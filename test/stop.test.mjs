@@ -57,7 +57,7 @@ test("stop() during a text edit, a style scrub, a drag or a marquee leaves nothi
 
     await read(() => window.tool.select(document.querySelector("#a")))
     await page.keyboard.press("s")
-    await page.frames()[1].getByLabel("Width", { exact: true }).focus()
+    await page.frames()[1].getByLabel("Font size", { exact: true }).focus()
     await page.keyboard.press("ArrowUp")
     await read(() => (window.tool.stop(), window.tool.start(), window.tool.reset()))
     await read(() => window.tool.stop())

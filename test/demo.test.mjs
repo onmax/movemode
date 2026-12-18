@@ -78,6 +78,8 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   assert.equal(await count(), "Changes 0")
   await click("h1")
   assert.equal(await current(), "h1")
+  assert.ok(await page.locator("move-mode .mv-panel").isHidden(), "the style panel starts folded into the bar")
+  await page.locator("move-mode .mv-bar [data-do=style]").click()
   await page.locator("move-mode .mv-panel").waitFor()
   const covered = {
     heading: await page.locator("h1").boundingBox(),
@@ -88,8 +90,8 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
 
-  // A crumb selects that ancestor.
-  await page.locator("move-mode .mv-name button", { hasText: "hero-copy" }).click()
+  // The parent button selects the element that holds the heading.
+  await page.locator("move-mode .mv-bar [data-do=parent]").click()
   assert.match(await current(), /hero-copy/)
 
   // Double-click a word in a heading, select it and bold it.
@@ -114,7 +116,7 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await page.keyboard.press("Control+D")
   assert.equal(await cards(), before + 1)
 
-  // Font size 20 in the style panel, which opens on its own at this width.
+  // Font size 20 in the style panel, which stays open from the heading.
   await click("#features h2")
   await page.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
