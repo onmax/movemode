@@ -203,8 +203,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   function among(parent: Element, el: Element, x: number, y: number): Slot {
-    const kids = flowChildren(parent, el)
-    if (!kids.length) {
+    const children = parent.children,
+      len = children.length
+    const boxOf = (child: Element) => (child === el || !env.isPage(child) ? null : visibleBox(child))
+    const far = (b: DOMRect) => Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom))
+    let bestIdx = -1,
+      bestBox: DOMRect | null = null,
+      best = Infinity
+    for (let n = 0; n < len; n++) {
+      const child = children[n]!,
+        b = boxOf(child)
+      if (!b) continue
+      const d = far(b)
+      if (d >= best || outOfFlow(child)) continue
+      best = d
+      bestIdx = n
+      bestBox = b
+      if (!d) break
+    }
+    if (bestIdx < 0) {
       const box = parent.getBoundingClientRect()
       return {
         parent,
@@ -213,19 +230,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         far: 0,
       }
     }
-    const boxes = kids.map((kid) => kid.getBoundingClientRect())
-    const far = (box: { left: number; top: number; right: number; bottom: number }) =>
-      Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))
-    let i = 0
-    boxes.forEach((box, n) => far(box) < far(boxes[i]!) && (i = n))
-    const kid = kids[i]!,
-      box = boxes[i]!,
-      prev = boxes[i - 1],
-      next = boxes[i + 1]
+    const kid = children[bestIdx]!,
+      box = bestBox!
+    const find = (from: number, dir: -1 | 1): [DOMRect | undefined, number] => {
+      for (let n = from; n >= 0 && n < len; n += dir) {
+        const b = boxOf(children[n]!)
+        if (b && !outOfFlow(children[n]!)) return [b, n]
+      }
+      return [undefined, dir > 0 ? len : -1]
+    }
+    const [prev, prevIdx] = find(bestIdx - 1, -1)
+    const [next, nextIdx] = find(bestIdx + 1, 1)
     const beside = (other?: DOMRect) =>
       !!other &&
       Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > Math.min(other.height, box.height) / 2
-    const across = beside(prev) || beside(next) || (kids.length === 1 && layoutOf(parent).startsWith("flex row"))
+    const across = beside(prev) || beside(next) || (!prev && !next && layoutOf(parent).startsWith("flex row"))
     const mid = (b: DOMRect) => (across ? b.left + b.width / 2 : b.top + b.height / 2)
     const first = (across ? x : y) < mid(box)
     const aligned = (other?: DOMRect) => !!other && (!across || beside(other))
@@ -238,7 +257,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const gap = aligned(side) ? (first ? (across ? side!.right : side!.bottom) : across ? side!.left : side!.top) : null
     const at = gap !== null && (first ? gap <= edge : gap >= edge) ? (gap + edge) / 2 : edge + (first ? -4 : 4)
     const later = (other: DOMRect) =>
-      other !== box && (other.top >= box.bottom - 1 || (across && beside(other) && other.left >= box.right - 1))
+      other.top >= box.bottom - 1 || (across && beside(other) && other.left >= box.right - 1)
+    let hasLater = first || (!!next && later(next)) || (!!prev && later(prev))
+    for (let n = 0; !hasLater && n < len; n++) {
+      if (n >= prevIdx && n <= nextIdx) n = nextIdx
+      else {
+        const b = boxOf(children[n]!)
+        if (b && later(b) && !outOfFlow(children[n]!)) hasLater = true
+      }
+    }
     const lead = drag
       ? { x: drag.origin.x + x - drag.startX, y: drag.origin.y + y - drag.startY }
       : { x: box.right, y: box.bottom }
@@ -250,7 +277,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       parent,
       before,
       line: across ? { x: at - 1, y: box.top, w: 2, h: box.height } : { x: box.left, y: at - 1, w: box.width, h: 2 },
-      far: !first && !boxes.some(later) ? Math.min(far(box), landing) : far(box),
+      far: !hasLater ? Math.min(best, landing) : best,
     }
   }
 
@@ -261,13 +288,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         kid.tagName === el.tagName &&
         (!/^(DIV|SPAN)$/.test(el.tagName) || (el.classList.length > 0 && kid.classList[0] === el.classList[0])),
     )
-  function slotAt(x: number, y: number, el: Element, deep: boolean): Slot | null {
+  function slotAt(x: number, y: number, el: Element, deep: boolean, picked: Element | null): Slot | null {
     const chain: Element[] = []
-    for (
-      let node: Element | null = pick(x, y, el) ?? doc.body;
-      node && node !== doc.documentElement;
-      node = node.parentElement
-    )
+    for (let node: Element | null = picked ?? doc.body; node && node !== doc.documentElement; node = node.parentElement)
       chain.push(node)
     const home =
       !deep &&
@@ -293,6 +316,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     x: number,
     y: number,
     reach: number,
+    picked?: Element | null,
   ) {
     const pool = new Map<Element, boolean>()
     const add = (node: Element, deep: number, home: boolean) => {
@@ -314,7 +338,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       node = node.parentElement, up++
     )
       add(node, 2, !up)
-    for (let node = pick(x, y, el), up = 0; node && up < 3; node = node.parentElement, up++) add(node, 1, false)
+    if (pool.size < 200)
+      for (
+        let node = picked === undefined ? pick(x, y, el) : picked, up = 0;
+        node && up < 3;
+        node = node.parentElement, up++
+      )
+        add(node, 1, false)
     const lines = (low: number, size: number, names: [MoveEdge, MoveEdge, MoveEdge]) =>
       [
         [names[0], low],
@@ -712,7 +742,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       y = drag.line === "x" ? from.y : pointerY
     drag.dx = Math.round(x + scrollX - drag.startX)
     drag.dy = Math.round(y + scrollY - drag.startY)
-    drag.slot = drag.forced ? null : reorders(slotAt(x, y, drag.el, drag.deep), drag.el)
+    const picked = drag.forced ? undefined : pick(x, y, drag.el)
+    drag.slot = drag.forced ? null : reorders(slotAt(x, y, drag.el, drag.deep, picked ?? null), drag.el)
     drag.free = !drag.slot
     drag.guides = []
     if (drag.free) {
@@ -725,6 +756,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         x,
         y,
         drag.line ? HOLD : SNAP,
+        picked,
       )
       if (drag.dx && snap.x) drag.dx += Math.round(snap.x.by)
       if (drag.dy && snap.y) drag.dy += Math.round(snap.y.by)
