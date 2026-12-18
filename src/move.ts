@@ -537,23 +537,28 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   const barName = bar.querySelector(".mv-name")!
   const barButtons = bar.querySelectorAll("button")
+  const sizes = new Map<string, [number, number]>()
   const isFlow = (el: Element) => env.isPage(el) && shown(el) && !outOfFlow(el)
   const nextFlow = (n: Element | null) => {
     while (n && !isFlow(n)) n = n.nextElementSibling
     return n
   }
+  const sizeOf = (el: HTMLElement, key: string) => {
+    let s = sizes.get(key)
+    if (!s) {
+      if (el !== bar) el.style.cssText = ""
+      s = [el.offsetWidth, el.offsetHeight]
+      if (s[0] && s[1]) sizes.set(key, s)
+    }
+    return s
+  }
+  const qBoxes: [string, number, number, number, number][] = []
+  const qTags: [string, number, number][] = []
   function drawBox(className: string, left: number, top: number, width: number, height: number) {
-    const el = make("div", className)
-    el.style.cssText = `left:${left}px;top:${top}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`
-    fx.append(el)
-    return el
+    qBoxes.push([className, left, top, width, height])
   }
   function drawTag(text: string, x: number, y: number) {
-    const el = make("div", "mv-tag")
-    el.textContent = text
-    fx.append(el)
-    el.style.left = `${Math.max(2, Math.min(innerWidth - el.offsetWidth - 2, x))}px`
-    el.style.top = `${Math.max(2, Math.min(innerHeight - el.offsetHeight - 2, y))}px`
+    qTags.push([text, x, y])
   }
   const outline = (el: Element, className: string) => {
     const r = el.getBoundingClientRect()
@@ -562,20 +567,49 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function draw() {
     frame = 0
-    fx.replaceChildren()
     if (hovered && !hovered.isConnected) hovered = null
     if (selected && (!selected.isConnected || removed.has(selected))) selected = null
     peers = selected ? peers.filter((el) => el.isConnected && !removed.has(el)) : []
-    bar.hidden = !selected || !!drag || !!editing || !!marquee || peers.length > 0
-    if (!active) return
+    if (!active) {
+      bar.hidden = true
+      fx.replaceChildren()
+      sizes.clear()
+      return
+    }
+    qBoxes.length = qTags.length = 0
+    const flush = () => {
+      const kids = fx.children
+      let i = 0
+      const slot = (cls: string) => {
+        const el = (kids[i++] as HTMLElement | undefined) ?? fx.appendChild(make("div", cls))
+        el.className = cls
+        return el
+      }
+      for (const [cls, left, top, w, h] of qBoxes) {
+        const el = slot(cls)
+        if (el.firstChild) el.textContent = ""
+        el.style.cssText = `left:${left}px;top:${top}px;width:${Math.max(0, w)}px;height:${Math.max(0, h)}px`
+      }
+      for (const [text, x, y] of qTags) {
+        const el = slot("mv-tag")
+        if (el.textContent !== text) el.textContent = text
+        const [tw, th] = sizeOf(el, `t${text.replace(/\d/g, "0")}`)
+        el.style.cssText = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
+      }
+      while (i < kids.length) (kids[i++] as HTMLElement).style.display = "none"
+      bar.hidden = !selected || !!drag || !!editing || !!marquee || peers.length > 0
+    }
     if (marquee) {
       const { box, hits } = marquee
       drawBox("mv-marquee", box.x, box.y, box.width, box.height)
       for (const el of hits) outline(el, "mv-sel")
-      return
+      return flush()
     }
     for (const el of peers) outline(el, "mv-sel")
-    if (editing) return void outline(editing.el, "mv-editing")
+    if (editing) {
+      outline(editing.el, "mv-editing")
+      return flush()
+    }
     if (drag) {
       drawBox("mv-origin", drag.origin.x - scrollX, drag.origin.y - scrollY, drag.origin.w, drag.origin.h)
       if (drag.free) {
@@ -599,27 +633,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         }
         drawBox("mv-line", line.x, line.y, line.w, line.h)
       }
-      return
+      return flush()
     }
     if (hovered && hovered !== selected && !peers.includes(hovered)) {
       const r = outline(hovered, "mv-hover")
       drawTag(nameOf(hovered), r.left, r.top - 20 < 2 ? r.top + 2 : r.top - 20)
     }
     if (glides.size) redraw()
-    if (!selected) return
+    if (!selected) return flush()
     const r = outline(selected, "mv-sel")
     if (peers.length) {
       drawTag(String(peers.length + 1), r.left, r.top - 22)
-      return
+      return flush()
     }
     const parent = selected.parentElement
     const first = nextFlow(parent?.firstElementChild ?? null)
     const second = first && nextFlow(first.nextElementSibling)
     const across = !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4
     const inFlow = !!second && (selected === first || selected === second || isFlow(selected))
-    bar.dataset.axis = across ? "x" : "y"
     const title = nameOf(selected)
-    if (barName.textContent !== title) barName.textContent = title
     const able: Record<string, boolean> = {
       parent: movable(parent),
       earlier: inFlow && selected !== first,
@@ -627,10 +659,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       text: editable(selected),
       remove: true,
     }
+    flush()
+    bar.dataset.axis = across ? "x" : "y"
+    if (barName.textContent !== title) barName.textContent = title
     for (const button of barButtons) button.disabled = !able[button.dataset.do!]
-    const top = r.top - bar.offsetHeight - 8 > 4 ? r.top - bar.offsetHeight - 8 : r.bottom + 8
-    bar.style.left = `${Math.max(4, Math.min(innerWidth - bar.offsetWidth - 4, r.left))}px`
-    bar.style.top = `${Math.max(4, Math.min(innerHeight - bar.offsetHeight - 4, top))}px`
+    const [bw, bh] = sizeOf(bar, `b${title}`)
+    const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
+    bar.style.cssText = `left:${Math.max(4, Math.min(innerWidth - bw - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - bh - 4, top))}px`
   }
   const redraw = () => {
     if (!frame) frame = requestAnimationFrame(draw)
@@ -1158,7 +1193,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
-  const onScroll = () => {
+  const onScroll = (e?: Event) => {
+    if (e?.type === "resize") sizes.clear()
     if (selected || hovered || drag || marquee || editing || glides.size) redraw()
   }
   function start() {
