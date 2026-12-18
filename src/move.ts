@@ -21,6 +21,8 @@ export type MoveEnv = MoveEvents & {
   labelOf: (element: Element) => string
   /** False for your own interface, so that it can't be selected. */
   isPage: (element: Element) => boolean
+  /** False leaves out the style panel and its bar button, for a host that draws its own with `setStyle`. */
+  panel?: boolean
 }
 export type MoveTool = {
   start: () => void
@@ -36,6 +38,10 @@ export type MoveTool = {
   changes: () => MoveEntry[]
   /** Show the page as it was published while `read` runs, for a screenshot. */
   published: <T>(read: () => Promise<T>) => Promise<T>
+  /** Set one CSS property inline on an element as one undo step, as the style panel does. Ignores an invalid value. */
+  setStyle: (element: Element, prop: string, value: string) => void
+  /** The computed values of the properties the style panel edits. */
+  styleOf: (element: Element) => Record<string, string>
 }
 
 // oxlint-disable unicorn/consistent-function-scoping
@@ -52,7 +58,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   type Op = {
     batch?: symbol
     el: Element
-    kind: "move" | "shift" | "text" | "remove"
+    kind: "move" | "shift" | "text" | "remove" | "style"
     undo: () => void
     redo: () => void
   }
@@ -114,6 +120,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
     `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
+    `<button type="button" data-do="style" aria-label="Style" aria-expanded="false" title="Style (S)" aria-keyshortcuts="S">${icon('<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>')}</button>` +
     `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
   root.append(surface, fx, bar)
 
@@ -852,6 +859,459 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     edited()
   }
 
+  // The style panel. Each field below is one control, and each edit writes inline styles on every selected element.
+  type Field = {
+    prop: string
+    label: string
+    /** The accessible name, when the label alone is too short. */
+    name?: string
+    kind: "num" | "color" | "seg" | "pick" | "box"
+    when?: (el: Element) => boolean
+    wide?: true
+  }
+  const flexed = (el: Element) => getComputedStyle(el).display.includes("flex")
+  const laidOut = (el: Element) => /flex|grid/.test(getComputedStyle(el).display)
+  const worded = (el: Element) =>
+    !REPLACED.test(el.tagName) &&
+    !!textOf(el, 1) &&
+    Array.from(el.querySelectorAll("*")).every((child) => PHRASING.test(child.tagName))
+  const FIELDS: Record<string, Field[]> = {
+    Layout: [
+      { prop: "display", label: "Display", kind: "seg", wide: true },
+      { prop: "flex-direction", label: "Direction", kind: "seg", when: flexed },
+      { prop: "gap", label: "Gap", kind: "num", when: laidOut },
+      { prop: "justify-content", label: "Justify", name: "Justify content", kind: "pick", when: laidOut },
+      { prop: "align-items", label: "Align", name: "Align items", kind: "pick", when: laidOut },
+    ],
+    Spacing: [
+      { prop: "padding", label: "Padding", kind: "box", wide: true },
+      { prop: "margin", label: "Margin", kind: "box", wide: true },
+    ],
+    Size: [
+      { prop: "width", label: "Width", kind: "num" },
+      { prop: "height", label: "Height", kind: "num" },
+    ],
+    Typography: [
+      { prop: "font-size", label: "Size", name: "Font size", kind: "num", when: worded },
+      { prop: "font-weight", label: "Weight", name: "Font weight", kind: "pick", when: worded },
+      { prop: "line-height", label: "Line", name: "Line height", kind: "num", when: worded },
+      { prop: "letter-spacing", label: "Tracking", kind: "num", when: worded },
+      { prop: "text-align", label: "Align", name: "Text align", kind: "seg", when: worded, wide: true },
+      { prop: "color", label: "Color", name: "Text color", kind: "color", when: worded, wide: true },
+    ],
+    Fill: [
+      { prop: "background-color", label: "Color", name: "Background color", kind: "color" },
+      { prop: "opacity", label: "Opacity", kind: "num" },
+    ],
+    Border: [
+      { prop: "border-width", label: "Width", name: "Border width", kind: "num" },
+      { prop: "border-style", label: "Style", name: "Border style", kind: "pick" },
+      { prop: "border-color", label: "Color", name: "Border color", kind: "color" },
+      { prop: "border-radius", label: "Radius", name: "Border radius", kind: "num" },
+    ],
+  }
+  const OPTIONS: Record<string, string> = {
+    "flex-direction": "row column",
+    "justify-content": "normal start center end space-between space-around space-evenly",
+    "align-items": "normal start center end stretch baseline",
+    "font-weight": "100 200 300 400 500 600 700 800 900",
+    "text-align": "left center right justify",
+    "border-style": "none solid dashed dotted",
+  }
+  const SIDES = ["top", "right", "bottom", "left"]
+  const FOUR = ["padding", "margin", "border-width", "border-style", "border-color", "border-radius"]
+  const longhands = (prop: string) =>
+    !FOUR.includes(prop)
+      ? [prop]
+      : prop === "border-radius"
+        ? ["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)
+        : prop.startsWith("border-")
+          ? SIDES.map((side) => `border-${side}-${prop.slice(7)}`)
+          : SIDES.map((side) => `${prop}-${side}`)
+  const baseOf = (prop: string) => FOUR.find((base) => longhands(base).includes(prop)) ?? prop
+  let ink: OffscreenCanvasRenderingContext2D | null = null
+  // Any CSS color as #rrggbb, or #rrggbbaa when it is see-through.
+  const hex = (color: string) => {
+    ink ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!
+    ink.clearRect(0, 0, 1, 1)
+    ink.fillStyle = color
+    ink.fillRect(0, 0, 1, 1)
+    const [r = 0, g = 0, b = 0, a = 0] = ink.getImageData(0, 0, 1, 1).data
+    return `#${(a < 255 ? [r, g, b, a] : [r, g, b]).map((n) => n.toString(16).padStart(2, "0")).join("")}`
+  }
+  const tidy = (value: string) => value.replace(/-?\d*\.\d+/g, (n) => String(Math.round(+n * 100) / 100))
+  /** A computed value as the panel and the record show it: colors in hex, numbers to two decimals. */
+  const shownAs = (prop: string, value: string) => (prop.endsWith("color") ? hex(value) : tidy(value))
+  function readStyle(el: Element, prop: string): string | null {
+    const style = getComputedStyle(el)
+    const values = longhands(prop).map((long) => style.getPropertyValue(long))
+    if (values.some((value) => value !== values[0])) return null
+    const value = values[0]!
+    if (prop === "opacity") return String(Math.round(+value * 100))
+    if (prop === "text-align" && /^(start|end)$/.test(value))
+      return (value === "start") === (style.direction === "rtl") ? "right" : "left"
+    return shownAs(prop, value)
+  }
+
+  // One gesture on a field (focus to Enter or blur, one color-picker session) is one undo step for every element it
+  // changed. Undo puts each element's style attribute back as it was, character for character.
+  let gesture: { prop: string; els: Element[]; before: (string | null)[] } | null = null
+  const styled = new Map<Element, Set<string>>()
+  const targets = () => (selected ? [selected, ...peers] : [])
+  const setAttr = (el: Element, value: string | null) =>
+    value === null ? el.removeAttribute("style") : el.setAttribute("style", value)
+  function preview(prop: string, value: string, els = targets()) {
+    if (gesture && gesture.prop !== prop) endGesture(true)
+    gesture ??= { prop, els, before: els.map((el) => el.getAttribute("style")) }
+    for (const el of gesture.els) styleOf(el).setProperty(prop, value)
+    redraw()
+  }
+  function endGesture(keep: boolean) {
+    const was = gesture
+    gesture = null
+    if (!was) return
+    const { prop, els, before } = was
+    const after = els.map((el) => el.getAttribute("style"))
+    if (after.every((value, i) => value === before[i])) return
+    if (!keep) {
+      els.forEach((el, i) => setAttr(el, before[i]!))
+      return changed()
+    }
+    together(els, (el) => {
+      const i = els.indexOf(el)
+      const props = styled.get(el) ?? styled.set(el, new Set()).get(el)!
+      props.add(baseOf(prop))
+      commit({ el, kind: "style", undo: () => setAttr(el, before[i]!), redo: () => setAttr(el, after[i]!) })
+    })
+    env.say?.(`Changed ${prop}`)
+  }
+  const apply = (prop: string, value: string) => {
+    preview(prop, value)
+    endGesture(true)
+  }
+  function setStyle(el: Element, prop: string, value: string) {
+    if (!CSS.supports(prop, value)) return
+    endGesture(true)
+    preview(prop, value, [el])
+    endGesture(true)
+  }
+  type StyleNow = { base: string; now: string[]; set: string[] }[]
+  const styleNow = (el: Element): StyleNow => {
+    const style = getComputedStyle(el)
+    return [...styled.get(el)!].map((base) => ({
+      base,
+      now: longhands(base).map((prop) => style.getPropertyValue(prop)),
+      set: longhands(base).map((prop) => styleOf(el).getPropertyValue(prop)),
+    }))
+  }
+  // Values come from the page, so only what a CSS value of these properties holds goes into the record.
+  const cssValue = (prop: string, value: string) =>
+    shownAs(prop, value)
+      .replace(/[^\w#.,%()/ +*-]/g, "")
+      .slice(0, 80)
+  /** Read on the published page: each property from its computed value there to the value the reviewer set. */
+  function styleRecord(el: Element, props: StyleNow) {
+    const style = getComputedStyle(el)
+    return props
+      .flatMap(({ base, now, set }) => {
+        const rows = longhands(base).map((prop, i) => {
+          const was = style.getPropertyValue(prop)
+          return { prop, from: cssValue(prop, was), to: cssValue(prop, set[i] || now[i]!), moved: was !== now[i] }
+        })
+        const first = rows[0]!
+        if (!rows.some((row) => row.moved)) return []
+        if (rows.every((row) => row.from === first.from && row.to === first.to))
+          return [{ prop: base, from: first.from, to: first.to }]
+        return rows.filter((row) => row.moved).map(({ prop, from, to }) => ({ prop, from, to }))
+      })
+      .slice(0, 24)
+  }
+  const computedOf = (el: Element) => {
+    const style = getComputedStyle(el)
+    return Object.fromEntries(
+      Object.values(FIELDS)
+        .flat()
+        .flatMap(({ prop }) => [prop, ...longhands(prop)])
+        .map((prop) => [prop, style.getPropertyValue(prop)]),
+    )
+  }
+
+  const panelOn = env.panel !== false
+  let panelOpen = innerWidth >= 1024
+  let panelAt: { x: number; y: number } | null = null
+  const tag = <K extends keyof HTMLElementTagNameMap>(name: K, className = "", attrs: Record<string, string> = {}) => {
+    const node = doc.createElement(name)
+    node.className = className
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+    return node
+  }
+  const panel = tag("div", "mv-panel mv-float", { role: "group", "aria-label": "Style" })
+  panel.hidden = true
+  panel.innerHTML =
+    `<header><b>Style</b><span></span><button type="button" class="mv-tool" aria-label="Close the style panel" title="Close (S)">${icon('<path d="M18 6 6 18M6 6l12 12"/>')}</button></header>` +
+    `<div class="mv-panel-body"><p>Select an element to edit its style.</p></div>`
+  const panelHead = panel.querySelector("header")!
+  const panelName = panelHead.querySelector("span")!
+  const panelBody = panel.querySelector<HTMLElement>(".mv-panel-body")!
+  const panelHint = panelBody.querySelector("p")!
+  const styleButton = bar.querySelector("[data-do=style]")!
+  if (panelOn) root.append(panel)
+  else styleButton.remove()
+
+  // A typed number takes the unit the field showed; opacity is a percentage.
+  const valueFor = (field: Field, text: string, last: string) => {
+    if (field.prop === "opacity") {
+      const n = parseFloat(text)
+      return Number.isFinite(n) ? String(Math.min(100, Math.max(0, n)) / 100) : ""
+    }
+    return field.kind !== "color" && /^-?\d*\.?\d+$/.test(text)
+      ? text + (/^-?[\d.]+([a-z%]*)$/i.exec(last)?.[1] || "px")
+      : text
+  }
+  const fillInput = (input: HTMLInputElement, value: string | null) => {
+    input.value = input.dataset.shown = value ?? ""
+    input.placeholder = value === null ? "Mixed" : ""
+  }
+  function enter(input: HTMLInputElement, field: Field, prop: string) {
+    const text = input.value.trim(),
+      last = input.dataset.shown ?? ""
+    if (text === last) return gesture?.prop === prop ? endGesture(true) : undefined
+    const value = valueFor(field, text, last)
+    if (value && CSS.supports(prop, value)) return apply(prop, value)
+    endGesture(false)
+    fillPanel()
+  }
+  function nudge(input: HTMLInputElement, field: Field, prop: string, e: KeyboardEvent) {
+    const match = /^(-?\d*\.?\d+)([a-z%]*)$/i.exec(input.value.trim())
+    if (!match) return
+    let n =
+      Math.round((+match[1]! + (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === "ArrowUp" ? 1 : -1)) * 100) / 100
+    if (prop === "opacity") n = Math.min(100, Math.max(0, n))
+    const text = `${n}${match[2]}`
+    const value = valueFor(field, text, text)
+    if (!CSS.supports(prop, value)) return
+    input.value = input.dataset.shown = text
+    preview(prop, value)
+  }
+  function textInput(field: Field, prop: string, name: string) {
+    const input = tag("input", "mv-input", {
+      type: "text",
+      "aria-label": name,
+      spellcheck: "false",
+      autocomplete: "off",
+    })
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") enter(input, field, prop)
+      else if (e.key === "Escape") {
+        endGesture(false)
+        input.value = input.dataset.shown ?? ""
+        input.blur()
+      } else if (field.kind !== "color" && (e.key === "ArrowUp" || e.key === "ArrowDown")) nudge(input, field, prop, e)
+      else return
+      e.preventDefault()
+    })
+    input.addEventListener("blur", () => enter(input, field, prop))
+    return input
+  }
+  const common = (els: Element[], prop: string) => {
+    const values = els.map((el) => readStyle(el, prop))
+    return values.every((value) => value === values[0]) ? (values[0] ?? null) : null
+  }
+  /** The choices a field offers, with the current value first when it is none of them. */
+  const choices = (field: Field, els: Element[], value: string | null) => {
+    const options = (
+      OPTIONS[field.prop] ??
+      (els.some((el) => REPLACED.test(el.tagName)) ? "inline block none" : "block flex grid none")
+    ).split(" ")
+    return value === null || options.includes(value) ? options : [value, ...options]
+  }
+  const expanded = new Set<string>()
+  type Control = { row: HTMLElement; when?: (el: Element) => boolean; fill: (els: Element[]) => void }
+  const controls: Control[] = []
+  const sections: HTMLElement[] = []
+  for (const [title, fields] of Object.entries(FIELDS)) {
+    const section = panelBody.appendChild(tag("section"))
+    section.append(Object.assign(tag("h3"), { textContent: title }))
+    const grid = section.appendChild(tag("div", "mv-grid"))
+    sections.push(section)
+    for (const field of fields) {
+      const { prop, kind } = field
+      const name = field.name ?? field.label
+      const row = grid.appendChild(tag("div", "mv-field"))
+      if (field.wide) row.dataset.wide = ""
+      row.append(Object.assign(tag("span", "mv-label", { "aria-hidden": "true" }), { textContent: field.label }))
+      const control: Control = { row, when: field.when, fill: () => {} }
+      controls.push(control)
+      if (kind === "num") {
+        const input = row.appendChild(textInput(field, prop, name))
+        control.fill = (els) => fillInput(input, common(els, prop))
+      } else if (kind === "color") {
+        const pair = row.appendChild(tag("div", "mv-pair"))
+        const swatch = tag("input", "mv-swatch", { type: "color", "aria-label": `${name} picker` })
+        const input = textInput(field, prop, name)
+        pair.append(swatch, input)
+        swatch.addEventListener("input", () => preview(prop, swatch.value))
+        for (const type of ["change", "blur"])
+          swatch.addEventListener(type, () => gesture?.prop === prop && endGesture(true))
+        control.fill = (els) => {
+          const value = common(els, prop)
+          fillInput(input, value)
+          swatch.value = value?.slice(0, 7) ?? "#000000"
+          swatch.toggleAttribute("data-clear", !value || /^#.{6}00$/.test(value))
+        }
+      } else if (kind === "seg" || kind === "pick") {
+        const box =
+          kind === "seg"
+            ? tag("div", "mv-seg", { role: "group", "aria-label": name })
+            : tag("select", "mv-input", { "aria-label": name })
+        row.append(box)
+        if (box instanceof HTMLSelectElement) box.addEventListener("change", () => apply(prop, box.value))
+        else
+          box.addEventListener("click", (e) => {
+            const button = e.target instanceof Element ? e.target.closest("button") : null
+            if (button?.getAttribute("aria-pressed") === "false") apply(prop, button.value)
+          })
+        control.fill = (els) => {
+          const value = common(els, prop)
+          const options = choices(field, els, value)
+          if (box.dataset.options !== options.join()) {
+            box.dataset.options = options.join()
+            box.replaceChildren(
+              ...(kind === "pick"
+                ? [Object.assign(tag("option", "", { disabled: "", hidden: "" }), { value: "", textContent: "Mixed" })]
+                : []),
+              ...options.map((option) =>
+                Object.assign(tag(kind === "seg" ? "button" : "option"), {
+                  type: "button",
+                  value: option,
+                  textContent: option,
+                }),
+              ),
+            )
+          }
+          if (box instanceof HTMLSelectElement) box.value = value ?? ""
+          else
+            for (const button of box.children) button.setAttribute("aria-pressed", String(button.textContent === value))
+        }
+      } else {
+        const pair = row.appendChild(tag("div", "mv-pair"))
+        const linked = textInput(field, prop, name)
+        const sides = longhands(prop).map((long, i) => {
+          const input = textInput(field, long, `${name} ${SIDES[i]}`)
+          input.title = SIDES[i]!
+          return input
+        })
+        const toggle = tag("button", "mv-tool", {
+          type: "button",
+          "aria-label": `${name} on each side`,
+          "aria-pressed": "false",
+          title: "Each side",
+        })
+        toggle.innerHTML = icon('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>')
+        toggle.addEventListener("click", () => {
+          if (!expanded.delete(prop)) expanded.add(prop)
+          fillPanel()
+        })
+        pair.append(linked, ...sides, toggle)
+        control.fill = (els) => {
+          const open = expanded.has(prop)
+          toggle.setAttribute("aria-pressed", String(open))
+          linked.hidden = open
+          fillInput(linked, common(els, prop))
+          sides.forEach((input, i) => {
+            input.hidden = !open
+            fillInput(input, common(els, longhands(prop)[i]!))
+          })
+        }
+      }
+    }
+  }
+
+  function fillPanel() {
+    if (!panelOn) return
+    styleButton.setAttribute("aria-expanded", String(panelOpen))
+    panel.hidden = !active || !panelOpen
+    if (panel.hidden) return
+    const els = targets()
+    panelHint.hidden = els.length > 0
+    panelName.textContent = !selected ? "" : peers.length ? `${els.length} elements` : nameOf(selected)
+    for (const { row, when, fill } of controls) {
+      row.hidden = !els.length || (!!when && !els.every(when))
+      if (!row.hidden) fill(els)
+    }
+    for (const section of sections) section.hidden = !section.querySelector(".mv-field:not([hidden])")
+    placePanel()
+  }
+  function placePanel() {
+    if (panel.hidden || !panelAt || innerWidth < 640) return
+    const w = panel.offsetWidth,
+      h = panel.offsetHeight
+    panelAt = {
+      x: Math.max(12, Math.min(innerWidth - w - 12, panelAt.x)),
+      y: Math.max(12, Math.min(innerHeight - h - 12, panelAt.y)),
+    }
+    panel.style.cssText = `left:${panelAt.x}px;top:${panelAt.y}px;right:auto`
+  }
+  function togglePanel() {
+    endGesture(true)
+    panelOpen = !panelOpen
+    fillPanel()
+    redraw()
+  }
+  /** Where the bar goes so that the panel doesn't cover it. */
+  function besidePanel(x: number, y: number, w: number, h: number): [number, number] {
+    if (panel.hidden || !panel.isConnected) return [x, y]
+    const p = panel.getBoundingClientRect()
+    if (x >= p.right || x + w <= p.left || y >= p.bottom || y + h <= p.top) return [x, y]
+    if (p.width >= innerWidth - 8) return [x, Math.max(4, p.top - h - 8)]
+    return [p.left - w - 8 >= 4 ? p.left - w - 8 : Math.min(innerWidth - w - 4, p.right + 8), y]
+  }
+  let grab: { dx: number; dy: number } | null = null
+  panelHead.addEventListener("pointerdown", (e) => {
+    if (e.button || innerWidth < 640 || (e.target instanceof Element && e.target.closest("button"))) return
+    const r = panel.getBoundingClientRect()
+    grab = { dx: e.clientX - r.left, dy: e.clientY - r.top }
+    panelHead.setPointerCapture(e.pointerId)
+  })
+  panelHead.addEventListener("pointermove", (e) => {
+    if (!grab) return
+    panelAt = { x: e.clientX - grab.dx, y: e.clientY - grab.dy }
+    placePanel()
+    redraw()
+  })
+  for (const type of ["pointerup", "pointercancel"]) panelHead.addEventListener(type, () => (grab = null))
+  panelHead.querySelector("button")!.addEventListener("click", togglePanel)
+  panel.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && e.target instanceof HTMLElement && !(e.target instanceof HTMLInputElement))
+      e.target.blur()
+  })
+  panel.addEventListener(
+    "wheel",
+    (e) => {
+      if (panelBody.scrollHeight <= panelBody.clientHeight) e.preventDefault()
+    },
+    { passive: false },
+  )
+  // Nothing done in the panel reaches the page's own handlers.
+  for (const type of [
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
+    "click",
+    "dblclick",
+    "contextmenu",
+    "keydown",
+    "keyup",
+    "keypress",
+    "beforeinput",
+    "input",
+    "change",
+    "paste",
+    "wheel",
+  ])
+    panel.addEventListener(type, (e) => e.stopPropagation())
+
   const barName = bar.querySelector(".mv-name")!
   const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
   let barTrail = ""
@@ -980,6 +1440,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       earlier: inFlow && selected !== first,
       later: inFlow && (selected === first || !!nextFlow(selected.nextElementSibling)),
       text: editable(selected),
+      style: true,
       remove: true,
     }
     flush()
@@ -1004,13 +1465,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const button of barButtons) button.disabled = !able[button.dataset.do!]
     const [bw, bh] = sizeOf(bar, `b${trail}`)
     const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
-    bar.style.cssText = `left:${Math.max(4, Math.min(innerWidth - bw - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - bh - 4, top))}px`
+    const [left, at] = besidePanel(
+      Math.max(4, Math.min(innerWidth - bw - 4, r.left)),
+      Math.max(4, Math.min(innerHeight - bh - 4, top)),
+      bw,
+      bh,
+    )
+    bar.style.cssText = `left:${left}px;top:${at}px`
   }
   const redraw = () => {
     if (!frame) frame = requestAnimationFrame(draw)
   }
   function changed() {
     redraw()
+    fillPanel()
     env.onChange?.({ rev, undo: done.length > 0, redo: undone.length > 0, selected: selected && nameOf(selected) })
   }
   function select(el: Element | null) {
@@ -1302,6 +1770,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     earlier: (el) => step(el, -1),
     later: (el) => step(el, 1),
     text: (el) => editText(el),
+    style: () => togglePanel(),
     remove: (el) => remove(el),
   }
   bar.addEventListener("click", (e) => {
@@ -1328,6 +1797,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (busy) return
     if (from instanceof HTMLElement && (from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName)))
       return
+    if (from instanceof Node && panel.contains(from)) return
     const onButton = from instanceof HTMLElement && from.tagName === "BUTTON"
     const mod = e.metaKey || e.ctrlKey
     let used = true
@@ -1340,6 +1810,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     } else if (drag) used = false
     else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) undo()
     else if (mod && /^[yz]$/i.test(e.key)) redo()
+    else if (panelOn && !mod && !e.altKey && e.key.toLowerCase() === "s") togglePanel()
     else if (mod || !selected) used = false
     else if (e.key.startsWith("Arrow")) {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
@@ -1442,6 +1913,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           {
             parent: el.parentElement!,
             place: did(el, "move") && !gone ? placeOf(el) : null,
+            style: did(el, "style") ? styleNow(el) : null,
             box: gone ? null : pageBox(el),
             text: did(el, "text") ? textOf(el) : "",
             format: did(el, "text") ? markdownOf(el) : null,
@@ -1474,6 +1946,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const retexted = did(el, "text")
       const wasText = textOf(el, retexted ? 2000 : 200)
       const wasFormat = retexted ? markdownOf(el) : null
+      const style = is.style ? styleRecord(el, is.style) : []
       const moved =
         !!wasPlace &&
         (wasPlace.parent !== is.place!.parent ||
@@ -1526,11 +1999,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         ...(wasFormat && is.format && wasFormat[1] !== is.format[1]
           ? { format: { from: wasFormat[0], to: is.format[0] } }
           : {}),
+        ...(style.length ? { style } : {}),
         ...(is.gone ? { removed: true as const } : {}),
         box: { before: pageBox(el), ...(is.gone ? {} : { after: is.box! }) },
         viewport: { w: innerWidth, h: innerHeight },
       }
-      return change.move || change.shift || change.text || change.format || change.removed
+      return change.move || change.shift || change.text || change.format || change.style || change.removed
         ? [{ change, element: el }]
         : []
     })
@@ -1576,7 +2050,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   const onScroll = (e?: Event) => {
-    if (e?.type === "resize") sizes.clear()
+    if (e?.type === "resize") {
+      sizes.clear()
+      placePanel()
+    }
     if (selected || hovered || drag || marquee || editing || glides.size) redraw()
   }
   function start() {
@@ -1607,7 +2084,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
-  return { start, stop, undo, redo, reset, revert, select, changes, published }
+  return { start, stop, undo, redo, reset, revert, select, changes, published, setStyle, styleOf: computedOf }
 }
 
 /** Reads --hi, --hi-fill, --sf and, if set, --guide and the --mv-* properties from the shadow root that holds the layer. */
@@ -1652,4 +2129,23 @@ export const MOVE_CSS: string =
   ".mv-format button{all:unset;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;font:600 13px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}.mv-format button:disabled{opacity:.3;cursor:default}" +
   ".mv-format button[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}.mv-format button:focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   ".mv-format svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
-  ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}"
+  ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}" +
+  // The style panel floats at the right edge, and is a bottom sheet on a narrow screen.
+  ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));position:fixed;top:12px;right:12px;display:flex;flex-direction:column;width:248px;max-height:calc(100vh - 24px);overflow:hidden;user-select:none}.mv-panel[hidden],.mv-panel [hidden]{display:none}" +
+  ".mv-panel header{display:flex;flex:none;align-items:center;gap:8px;height:40px;padding:0 6px 0 12px;box-shadow:inset 0 -1px var(--mv-ring);cursor:grab;touch-action:none}" +
+  ".mv-panel header b{color:var(--mv-strong);font-weight:600}.mv-panel header span{flex:1;min-width:0;overflow:hidden;color:var(--mv-muted);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}" +
+  ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px}.mv-panel-body>p{margin:0;padding:16px 0;color:var(--mv-muted)}" +
+  ".mv-panel section{padding:12px 0 14px}.mv-panel section~section{box-shadow:inset 0 1px var(--mv-ring)}" +
+  ".mv-panel h3{margin:0 0 10px;color:var(--mv-strong);font:600 12px/16px ui-sans-serif,system-ui,sans-serif}" +
+  ".mv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 8px}.mv-field{display:flex;flex-direction:column;gap:4px;min-width:0}.mv-field[data-wide]{grid-column:1/-1}" +
+  ".mv-panel .mv-input{width:100%;min-width:0;font-variant-numeric:tabular-nums}.mv-panel .mv-input::placeholder{color:var(--mv-muted)}.mv-panel select.mv-input{padding-right:4px;cursor:pointer}" +
+  ".mv-pair{display:flex;gap:4px;min-width:0}.mv-pair>.mv-input{flex:1;width:0;padding:0 6px}" +
+  ".mv-panel .mv-seg{display:flex;border-radius:6px;box-shadow:inset 0 0 0 1px var(--mv-ring)}.mv-panel .mv-seg button{flex:1;min-width:0;padding:0 4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif}" +
+  ".mv-swatch{box-sizing:border-box;flex:none;width:28px;height:28px;margin:0;padding:3px;border:1px solid var(--mv-ring);border-radius:6px;background:none;cursor:pointer}.mv-swatch::-webkit-color-swatch-wrapper{padding:0}.mv-swatch::-webkit-color-swatch{border:0;border-radius:3px}.mv-swatch::-moz-color-swatch{border:0;border-radius:3px}" +
+  ".mv-swatch[data-clear]::-webkit-color-swatch{background:linear-gradient(to top right,#fff 45%,#e5484d 45% 55%,#fff 55%)!important}.mv-swatch[data-clear]::-moz-color-swatch{background:linear-gradient(to top right,#fff 45%,#e5484d 45% 55%,#fff 55%)!important}" +
+  ".mv-tool{all:unset;box-sizing:border-box;display:grid;flex:none;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--mv-muted);cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
+  ".mv-tool svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
+  "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,light-dark(rgb(0 0 0/5%),rgb(255 255 255/8%)));color:inherit}}.mv-tool[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}" +
+  ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
+  "@media(prefers-reduced-motion:reduce){.mv-tool{transition:none}}" +
+  "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh;border-radius:12px 12px 0 0}.mv-panel header{cursor:default}}"
