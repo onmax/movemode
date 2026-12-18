@@ -1180,6 +1180,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function finishEdits(keep: boolean) {
     editing?.finish(keep)
     endGesture(keep)
+    endCanvas(keep)
   }
   const apply = (prop: string, value: string) => {
     preview(prop, value)
@@ -1641,12 +1642,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return s
   }
   const qBoxes: [string, number, number, number, number][] = []
-  const qTags: [string, number, number][] = []
+  const qTags: [string, number, number, string?][] = []
   function drawBox(className: string, left: number, top: number, width: number, height: number) {
     qBoxes.push([className, left, top, width, height])
   }
-  function drawTag(text: string, x: number, y: number) {
-    qTags.push([text, x, y])
+  function drawTag(text: string, x: number, y: number, className?: string) {
+    qTags.push([text, x, y, className])
   }
   const outline = (el: Element, className: string) => {
     const r = el.getBoundingClientRect()
@@ -1678,8 +1679,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         if (el.firstChild) el.textContent = ""
         el.style.cssText = `left:${left}px;top:${top}px;width:${Math.max(0, w)}px;height:${Math.max(0, h)}px`
       }
-      for (const [text, x, y] of qTags) {
-        const el = slot("mv-tag")
+      for (const [text, x, y, cls = "mv-tag"] of qTags) {
+        const el = slot(cls)
         if (el.textContent !== text) el.textContent = text
         const [tw, th] = sizeOf(el, `t${text.replace(/\d/g, "0")}`)
         el.style.cssText = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
@@ -1735,6 +1736,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       drawTag(String(peers.length + 1), r.left, r.top - 22)
       return flush()
     }
+    drawCanvas(r)
     const info = barOf(selected)
     const { path, trail } = info
     // Every read comes before the first write, so that the frame lays out once.
@@ -1814,6 +1816,281 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     return barFor
   }
+
+  // On the canvas: eight resize handles on the selection, and its padding and margin as zones a drag edits. They
+  // write inline px through the style record, as the panel does, and one drag is one undo step.
+  type Side = 0 | 1 | 2 | 3 // top, right, bottom, left, as CSS lists them
+  type Zone = { kind: "size"; dir: string } | { kind: "padding" | "margin"; side: Side }
+  const HANDLE = 8
+  const GRAB = 6
+  const CURSOR: Record<string, string> = {
+    n: "ns",
+    s: "ns",
+    e: "ew",
+    w: "ew",
+    ne: "nesw",
+    sw: "nesw",
+    nw: "nwse",
+    se: "nwse",
+  }
+  // The selection's box model in px, read again only when the selection or the page changes.
+  type Edges = {
+    el: Element
+    rev: number
+    sized: boolean
+    content: boolean
+    pad: number[]
+    border: number[]
+    margin: number[]
+  }
+  let edgesFor: Edges | null = null
+  let zone: Zone | null = null
+  let canvas: {
+    zone: Zone
+    el: Element
+    before: string | null
+    props: Set<string>
+    live: boolean
+    x0: number
+    y0: number
+    x: number
+    y: number
+    w0: number
+    h0: number
+    shift: boolean
+    alt: boolean
+    edges: Edges
+    size: [number, number]
+  } | null = null
+  function edgesOf(el: Element) {
+    if (edgesFor?.el === el && edgesFor.rev === rev) return edgesFor
+    const style = getComputedStyle(el)
+    const four = (name: string, suffix = "") =>
+      SIDES.map((side) => parseFloat(style.getPropertyValue(`${name}-${side}${suffix}`)) || 0)
+    edgesFor = {
+      el,
+      rev,
+      // Width and height do nothing on an inline box, so it gets no handles.
+      sized: REPLACED.test(el.tagName) || style.display !== "inline",
+      content: style.boxSizing !== "border-box",
+      pad: four("padding"),
+      border: four("border", "-width"),
+      margin: four("margin").map((n) => Math.max(0, n)),
+    }
+    return edgesFor
+  }
+  const canvasOn = () => !!selected && !peers.length && !editing && !drag && !marquee && !gesture
+  function handlesOf(r: DOMRect) {
+    const cx = r.left + r.width / 2,
+      cy = r.top + r.height / 2
+    return [
+      ["nw", r.left, r.top],
+      ["ne", r.right, r.top],
+      ["se", r.right, r.bottom],
+      ["sw", r.left, r.bottom],
+      ["n", cx, r.top],
+      ["e", r.right, cy],
+      ["s", cx, r.bottom],
+      ["w", r.left, cy],
+    ] as const
+  }
+  function zoneAt(x: number, y: number): Zone | null {
+    if (!canvasOn()) return null
+    const r = selected!.getBoundingClientRect()
+    const { sized, pad, border, margin } = edgesOf(selected!)
+    if (sized)
+      for (const [dir, hx, hy] of handlesOf(r))
+        if (Math.abs(x - hx) <= HANDLE / 2 + 1 && Math.abs(y - hy) <= HANDLE / 2 + 1) return { kind: "size", dir }
+    const inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+    // How far into each side's band the pointer is, from the border inward for padding and outward for margin.
+    const depth = inside
+      ? [y - r.top - border[0]!, r.right - border[1]! - x, r.bottom - border[2]! - y, x - r.left - border[3]!]
+      : [
+          x >= r.left && x <= r.right ? r.top - y : -1,
+          y >= r.top && y <= r.bottom ? x - r.right : -1,
+          x >= r.left && x <= r.right ? y - r.bottom : -1,
+          y >= r.top && y <= r.bottom ? r.left - x : -1,
+        ]
+    const band = inside ? pad : margin
+    let best: Side | null = null
+    for (const side of [0, 1, 2, 3] as const) {
+      const d = depth[side]!
+      if (d >= 0 && d <= Math.max(band[side]!, GRAB) && (best === null || d < depth[best]!)) best = side
+    }
+    return best === null ? null : { kind: inside ? "padding" : "margin", side: best }
+  }
+  const sameZone = (a: Zone | null, b: Zone | null) =>
+    a === b ||
+    (!!a && !!b && a.kind === b.kind && (a.kind === "size" ? a.dir : a.side) === (b.kind === "size" ? b.dir : b.side))
+  const cursorOf = (z: Zone) => `${z.kind === "size" ? CURSOR[z.dir] : z.side % 2 ? "ew" : "ns"}-resize`
+  /** Over a handle or a spacing zone of the selection: shows it and returns true, so the page under it isn't hovered. */
+  function hoverCanvas(x: number, y: number) {
+    const at = selected && !peers.length ? zoneAt(x, y) : null
+    if (!sameZone(at, zone)) {
+      zone = at
+      redraw()
+    }
+    if (!at) return false
+    surface.style.cursor = cursorOf(at)
+    if (hovered) {
+      hovered = null
+      redraw()
+    }
+    return true
+  }
+  /** A press on a handle or a zone arms a canvas drag, which starts once the pointer moves. */
+  function armCanvas(x: number, y: number) {
+    const at = zoneAt(x, y)
+    if (!at) return false
+    const el = selected!
+    const r = el.getBoundingClientRect()
+    canvas = {
+      zone: at,
+      el,
+      before: el.getAttribute("style"),
+      props: new Set(),
+      live: false,
+      x0: x,
+      y0: y,
+      x,
+      y,
+      w0: r.width,
+      h0: r.height,
+      shift: false,
+      alt: false,
+      edges: edgesOf(el),
+      size: [r.width, r.height],
+    }
+    return true
+  }
+  function moveCanvas(x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) {
+    if (!canvas) return
+    canvas.x = x
+    canvas.y = y
+    canvas.shift = e.shiftKey
+    canvas.alt = e.altKey
+    if (!canvas.live) {
+      if (Math.hypot(x - canvas.x0, y - canvas.y0) <= 2) return
+      canvas.live = true
+      press = null
+      hovered = null
+    }
+    const { zone: z, el, edges, w0, h0, shift, alt } = canvas
+    const dx = x - canvas.x0,
+      dy = y - canvas.y0
+    const style = styleOf(el)
+    const set = (prop: string, value: number) => {
+      canvas!.props.add(prop)
+      style.setProperty(prop, `${value}px`)
+    }
+    if (z.kind === "size") {
+      const by = alt ? 2 : 1
+      const sx = z.dir.includes("e") ? 1 : z.dir.includes("w") ? -1 : 0
+      const sy = z.dir.includes("s") ? 1 : z.dir.includes("n") ? -1 : 0
+      let w = w0 + sx * dx * by,
+        h = h0 + sy * dy * by
+      if (shift && sx && sy && w0 && h0) {
+        if (Math.abs(w / w0) > Math.abs(h / h0)) h = (w * h0) / w0
+        else w = (h * w0) / h0
+      }
+      const { pad, border, content } = edges
+      const extraW = content ? pad[1]! + pad[3]! + border[1]! + border[3]! : 0
+      const extraH = content ? pad[0]! + pad[2]! + border[0]! + border[2]! : 0
+      const cw = Math.max(1, Math.round(w - extraW)),
+        ch = Math.max(1, Math.round(h - extraH))
+      if (sx) set("width", cw)
+      if (sy) set("height", ch)
+      canvas.size = [sx ? cw + extraW : w0, sy ? ch + extraH : h0]
+    } else {
+      const { side, kind } = z
+      // Padding grows as its edge moves inward, margin as it moves outward.
+      const out = (side === 0 || side === 3 ? -1 : 1) * (side % 2 ? dx : dy)
+      const was = (kind === "padding" ? edges.pad : edges.margin)[side]!
+      const value = Math.max(0, Math.round(was + (kind === "padding" ? -out : out)))
+      const sides = shift ? [0, 1, 2, 3] : alt ? [side, (side + 2) % 4] : [side]
+      for (const s of sides) set(`${kind}-${SIDES[s]}`, value)
+    }
+    surface.style.cursor = cursorOf(z)
+    edgesFor = panelFor = barFor = null
+    redraw()
+  }
+  function endCanvas(keep: boolean) {
+    const was = canvas
+    canvas = null
+    if (!was?.live) return
+    const { el, before, props } = was
+    const after = el.getAttribute("style")
+    if (after === before) return redraw()
+    if (!keep) {
+      setAttr(el, before)
+      return changed()
+    }
+    const bases = styled.get(el) ?? styled.set(el, new Set()).get(el)!
+    for (const prop of props) bases.add(baseOf(prop))
+    commit({ el, kind: "style", undo: () => setAttr(el, before), redo: () => setAttr(el, after) })
+    env.say?.(`Changed ${[...props].join(", ")}`)
+  }
+  /** Ctrl or Cmd with Alt and an arrow resizes the selection by 1px, or 10px with Shift, as one undo step. */
+  function resizeBy(dx: number, dy: number) {
+    if (!canvasOn() || !edgesOf(selected!).sized) return
+    const r = selected!.getBoundingClientRect()
+    const dir = dx ? "e" : "s"
+    const x = dx ? r.right : r.left + r.width / 2,
+      y = dy ? r.bottom : r.top + r.height / 2
+    if (!armCanvas(x, y)) return
+    // The handle under (x, y) may be a corner on a tiny box: the arrow says which side grows.
+    Object.assign(canvas!, { zone: { kind: "size", dir }, live: true })
+    moveCanvas(x + dx, y + dy, { shiftKey: false, altKey: false })
+    endCanvas(true)
+  }
+  /** What the canvas draws over the selection `r`: the spacing zone under the pointer, the handles and their tags. */
+  function drawCanvas(r: DOMRect) {
+    const live = canvas?.live ? canvas : null
+    if (!live && !canvasOn()) return
+    const edges = edgesOf(selected!)
+    const z = live?.zone ?? zone
+    if (z && z.kind !== "size") {
+      const { pad, border, margin } = edges
+      const band = z.kind === "padding" ? pad : margin
+      const sides = live?.shift ? [0, 1, 2, 3] : live?.alt ? [z.side, (z.side + 2) % 4] : [z.side]
+      // Padding sits inside the border, margin outside the border box.
+      const [t, rt, b, l]: [number, number, number, number] =
+        z.kind === "padding"
+          ? [r.top + border[0]!, r.right - border[1]!, r.bottom - border[2]!, r.left + border[3]!]
+          : [r.top, r.right, r.bottom, r.left]
+      const o = z.kind === "padding" ? 1 : -1
+      const cls = `mv-space mv-${z.kind}`
+      for (const side of sides) {
+        const n = Math.max(1, band[side]!)
+        const box: [number, number, number, number] =
+          side === 0
+            ? [l, o > 0 ? t : t - n, rt - l, n]
+            : side === 2
+              ? [l, o > 0 ? b - n : b, rt - l, n]
+              : side === 1
+                ? [o > 0 ? rt - n : rt, t, n, b - t]
+                : [o > 0 ? l : l - n, t, n, b - t]
+        drawBox(`${cls} mv-${SIDES[side]}`, ...box)
+        if (side === z.side)
+          drawTag(
+            String(Math.round(band[side]!)),
+            box[0] + box[2] / 2 - 8,
+            box[1] + box[3] / 2 - 9,
+            `mv-tag mv-tag-${z.kind}`,
+          )
+      }
+    }
+    if (edges.sized)
+      for (const [, hx, hy] of handlesOf(r)) drawBox("mv-handle", hx - HANDLE / 2, hy - HANDLE / 2, HANDLE, HANDLE)
+    if (live?.zone.kind === "size")
+      drawTag(
+        `${Math.round(live.size[0])} × ${Math.round(live.size[1])}`,
+        live.x + 14,
+        live.y + 16,
+        "mv-tag mv-tag-size",
+      )
+  }
+
   const redraw = () => {
     if (!frame) frame = requestAnimationFrame(draw)
   }
@@ -2053,6 +2330,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   surface.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || busy) return
     if (editing) return editing.finish(true)
+    if (armCanvas(e.clientX, e.clientY) && e.pointerType !== "touch") surface.setPointerCapture(e.pointerId)
     const under = pick(e.clientX, e.clientY)
     const inside = selected && [selected, ...peers].some((item) => within(item, e.clientX, e.clientY))
     const el = inside ? selected : under && !blank(under) ? under : null
@@ -2060,6 +2338,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (press.mouse) surface.setPointerCapture(e.pointerId)
   })
   surface.addEventListener("pointermove", (e) => {
+    if (canvas) {
+      moveCanvas(e.clientX, e.clientY, e)
+      if (canvas.live) return
+    }
     if (drag) {
       holdKeys(e)
       return updateDrag(e.clientX, e.clientY)
@@ -2070,7 +2352,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       holdKeys(e)
       return updateDrag(e.clientX, e.clientY)
     }
-    if (press) return
+    if (press || hoverCanvas(e.clientX, e.clientY)) return
     const hit = pick(e.clientX, e.clientY)
     const over = hit && !blank(hit) ? hit : null
     surface.style.cursor = over ? "grab" : "crosshair"
@@ -2082,6 +2364,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   surface.addEventListener("pointerup", (e) => {
     const was = press
     press = null
+    if (canvas?.live) return endCanvas(true)
+    canvas = null
     if (drag) return endDrag(true)
     if (!was) return
     if (marquee) {
@@ -2106,13 +2390,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     select(item)
   })
   surface.addEventListener("pointercancel", () => {
+    endCanvas(false)
     press = marquee = null
     endDrag(false)
     redraw()
   })
   surface.addEventListener("pointerleave", () => {
-    if (press || drag) return
-    hovered = null
+    if (press || drag || canvas) return
+    hovered = zone = null
     redraw()
   })
 
@@ -2166,18 +2451,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const mod = e.metaKey || e.ctrlKey
     let used = true
     if (inBar && e.key === "Escape") from.blur()
+    else if (e.key === "Escape" && canvas?.live) endCanvas(false)
     else if (e.key === "Escape") {
       press = marquee = null
       redraw()
       if (drag) endDrag(false)
       else if (selected) select(null)
       else env.onLeave?.()
-    } else if (drag) used = false
+    } else if (drag || canvas?.live) used = false
     else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) undo()
     else if (mod && /^[yz]$/i.test(e.key)) redo()
     else if (mod && !e.altKey && e.key.toLowerCase() === "d" && selected) duplicate([selected, ...peers])
     else if (panelOn && !mod && !e.altKey && e.key.toLowerCase() === "s") togglePanel()
-    else if (mod || !selected) used = false
+    else if (mod && e.altKey && selected && e.key.startsWith("Arrow")) {
+      const by = e.shiftKey ? 10 : 1
+      resizeBy(
+        e.key === "ArrowLeft" ? -by : e.key === "ArrowRight" ? by : 0,
+        e.key === "ArrowUp" ? -by : e.key === "ArrowDown" ? by : 0,
+      )
+    } else if (mod || !selected) used = false
     else if (e.key.startsWith("Arrow")) {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
       const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
@@ -2199,6 +2491,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   function onHold(e: KeyboardEvent) {
+    if (canvas?.live && /^(Shift|Alt)$/.test(e.key)) {
+      e.preventDefault()
+      return moveCanvas(canvas.x, canvas.y, e)
+    }
     if (!drag || !/^(Shift|Alt|Control|Meta)$/.test(e.key)) return
     e.preventDefault()
     holdKeys(e)
@@ -2441,7 +2737,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     historyChanged()
   }
   function reset() {
-    press = marquee = null
+    press = marquee = zone = null
     endDrag(false)
     finishEdits(false)
     for (const op of done.toReversed()) op.undo()
@@ -2478,7 +2774,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     endDrag(false)
     active = false
     peers = []
-    marquee = press = hovered = selected = null
+    marquee = press = hovered = selected = zone = null
     removeEventListener("keydown", onKey, true)
     removeEventListener("keydown", onHold, true)
     removeEventListener("keyup", onHold, true)
@@ -2518,6 +2814,12 @@ export const MOVE_CSS: string =
   ".mv-into{outline:1.5px dashed var(--hi);outline-offset:2px;border-radius:3px;background:color-mix(in oklab,var(--hi) 5%,transparent)}" +
   ".mv-line{border-radius:2px;background:var(--hi);box-shadow:0 0 0 1.5px var(--sf)}" +
   ".mv-guide{background:var(--guide,#e5398c)}.mv-snap{outline:1px solid var(--guide,#e5398c);outline-offset:-.5px}" +
+  // Resize handles, and the padding (purple) and margin (orange) zones under the pointer, as Figma draws them.
+  ".mv-handle{border:1px solid var(--hi);border-radius:1px;background:#fff;box-shadow:0 0 0 .5px rgb(0 0 0/12%)}" +
+  ".mv-space{--mv-zone:152 80 255}.mv-margin{--mv-zone:240 132 40}.mv-space{background:rgb(var(--mv-zone)/.28)}" +
+  ".mv-space.mv-top{box-shadow:inset 0 -1px rgb(var(--mv-zone))}.mv-space.mv-bottom{box-shadow:inset 0 1px rgb(var(--mv-zone))}.mv-space.mv-left{box-shadow:inset -1px 0 rgb(var(--mv-zone))}.mv-space.mv-right{box-shadow:inset 1px 0 rgb(var(--mv-zone))}" +
+  ".mv-margin.mv-top{box-shadow:inset 0 1px rgb(var(--mv-zone))}.mv-margin.mv-bottom{box-shadow:inset 0 -1px rgb(var(--mv-zone))}.mv-margin.mv-left{box-shadow:inset 1px 0 rgb(var(--mv-zone))}.mv-margin.mv-right{box-shadow:inset -1px 0 rgb(var(--mv-zone))}" +
+  ".mv-tag.mv-tag-padding{background:#9850ff}.mv-tag.mv-tag-margin{background:#e0782a}" +
   ".mv-tag{padding:2px 5px;border-radius:4px;background:var(--hi-fill);color:#fff;font:500 10px/14px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:pre;max-width:60vw;overflow:hidden;text-overflow:ellipsis}" +
   // The bar is a dark pill on any page. Every --mv-* property is optional and falls back to the look below.
   ".mv{color-scheme:var(--mv-scheme,light dark)}" +
