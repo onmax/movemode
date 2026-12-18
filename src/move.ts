@@ -435,9 +435,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
     const origin = { parent: el.parentNode!, next: el.nextSibling }
     const rects = new Map<Element, DOMRect>()
-    if (animate) {
-      for (const mover of new Set([...flowChildren(el.parentElement!), ...flowChildren(slot.parent)]))
-        rects.set(mover, mover.getBoundingClientRect())
+    if (animate && !still()) {
+      for (const parent of el.parentElement === slot.parent ? [slot.parent] : [el.parentElement!, slot.parent])
+        for (const mover of flowChildren(parent)) rects.set(mover, mover.getBoundingClientRect())
       rects.set(el, from ?? el.getBoundingClientRect())
     }
     put(el, slot.parent, slot.before)
@@ -448,8 +448,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       undo: () => put(el, origin.parent, origin.next),
       redo: () => put(el, slot.parent, slot.before),
     })
-    const place = placeOf(el)
-    env.say?.(`Moved to ${place.index} of ${place.of} in ${nameOf(slot.parent)}`)
+    if (env.say) {
+      const place = placeOf(el)
+      env.say(`Moved to ${place.index} of ${place.of} in ${nameOf(slot.parent)}`)
+    }
   }
   function step(el: Element, by: -1 | 1) {
     const parent = el.parentElement
@@ -674,7 +676,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
-  let dragPeers = new Set<Element>()
+  let dragPeers = new Set<Element>(),
+    dragFloating = false,
+    dragDx = 0,
+    dragDy = 0,
+    dragFaded = false
+  const dragKept: [CSSStyleDeclaration, (readonly [string, string, string])[]][] = []
 
   function lift(el: Element) {
     const style = styleOf(el)
@@ -682,36 +689,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       (name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const,
     )
     const base = translateOf(el)
+    const isStatic = getComputedStyle(el).position === "static"
     const rect = el.getBoundingClientRect()
     const origin = { x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height }
     style.setProperty("transition", "none", "important")
     style.setProperty("pointer-events", "none", "important")
     style.setProperty("will-change", "translate")
-    if (getComputedStyle(el).position === "static") style.setProperty("position", "relative")
+    if (isStatic) style.setProperty("position", "relative")
     style.setProperty("z-index", "2147483000")
-    return {
-      el,
-      base,
-      origin,
-      opacity: style.getPropertyValue("opacity"),
-      restore: () => {
-        for (const [name, value, priority] of kept) {
-          if (name === "transition") continue
-          if (value) style.setProperty(name, value, priority)
-          else style.removeProperty(name)
-        }
-        el.getBoundingClientRect()
-        const [, value, priority] = kept[1]!
-        if (value) style.setProperty("transition", value, priority)
-        else style.removeProperty("transition")
-      },
-    }
+    dragKept.push([style, kept])
+    return { el, base, origin, opacity: kept[5]![1], restore: () => {} }
   }
   function beginDrag(el: Element, x: number, y: number) {
     if (el !== selected) peers = []
     selected = el
     hovered = null
     dragPeers = new Set(peers)
+    dragFloating = outOfFlow(el)
+    dragDx = dragDy = Number.NaN
+    dragFaded = false
     surface.dataset.drag = ""
     drag = {
       ...lift(el),
@@ -735,7 +731,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function holdKeys(e: PointerEvent | KeyboardEvent) {
     if (!drag) return
     drag.deep = e.metaKey || e.ctrlKey
-    drag.forced = peers.length > 0 || e.altKey || outOfFlow(drag.el)
+    drag.forced = peers.length > 0 || e.altKey || dragFloating
     drag.straight = e.shiftKey
   }
   function updateDrag(pointerX: number, pointerY: number) {
@@ -769,11 +765,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (drag.dy && snap.y) drag.dy += Math.round(snap.y.by)
       drag.guides = [drag.dx ? snap.x : null, drag.dy ? snap.y : null].flatMap((guide) => (guide ? [guide] : []))
     }
-    for (const { el, base } of drag.others) styleOf(el).translate = `${base[0] + drag.dx}px ${base[1] + drag.dy}px`
-    const style = styleOf(drag.el)
-    style.translate = `${drag.base[0] + drag.dx}px ${drag.base[1] + drag.dy}px`
-    if (drag.free) style.setProperty("opacity", drag.opacity)
-    else style.setProperty("opacity", "0.88")
+    if (drag.dx !== dragDx || drag.dy !== dragDy) {
+      dragDx = drag.dx
+      dragDy = drag.dy
+      for (const { el, base } of [drag, ...drag.others])
+        styleOf(el).translate = `${base[0] + drag.dx}px ${base[1] + drag.dy}px`
+    }
+    if (!drag.free !== dragFaded) {
+      dragFaded = !drag.free
+      styleOf(drag.el).setProperty("opacity", dragFaded ? "0.88" : drag.opacity)
+    }
     redraw()
   }
   function autoScroll() {
@@ -797,9 +798,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function endDrag(keep: boolean) {
     if (!drag) return
-    const { el, free, slot, dx, dy, guides, restore, others } = drag
+    const { el, free, slot, dx, dy, guides, others } = drag
     cancelAnimationFrame(scroller)
-    const left = el.getBoundingClientRect()
+    const left = !(keep && free) && !still() ? el.getBoundingClientRect() : undefined
     const members = [el, ...others.map((other) => other.el)]
     const over = new Map<Element, Element | null>()
     if (keep && free) {
@@ -813,14 +814,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     drag = null
     dragPeers.clear()
     delete surface.dataset.drag
-    restore()
-    for (const other of others) other.restore()
+    const setProp = (s: CSSStyleDeclaration, [name, value, priority]: readonly [string, string, string]) =>
+      value ? s.setProperty(name, value, priority) : s.removeProperty(name)
+    for (const [style, kept] of dragKept) for (const prop of kept) if (prop[0] !== "transition") setProp(style, prop)
+    el.getBoundingClientRect()
+    for (const [style, kept] of dragKept) setProp(style, kept[1]!)
+    dragKept.length = 0
     const place = (member: Element) =>
       shiftBy(member, dx, dy, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
     if (keep && free && others.length && (dx || dy)) together(members, place)
     else if (keep && free) place(el)
     else if (keep && slot) moveTo(el, slot, true, left)
-    else settle(new Map([[el, left]]))
+    else if (left) settle(new Map([[el, left]]))
     changed()
   }
 
