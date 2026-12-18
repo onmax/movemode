@@ -72,7 +72,7 @@ const tool = (${createMoveTool})({
 tool.start()`
 ```
 
-`MOVE_CSS` reads `--hi`, `--hi-fill`, `--guide`, `--sf`, `--ink`, and `--float` from the shadow host.
+`MOVE_CSS` reads `--hi`, `--hi-fill`, `--guide`, `--sf`, and the optional `--mv-*` properties from the shadow host.
 
 ## Develop
 

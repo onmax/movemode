@@ -110,11 +110,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   bar.setAttribute("aria-label", "Selected element")
   bar.innerHTML =
     `<span class="mv-name"></span><i></i>` +
-    `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter)">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
-    `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
-    `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
-    `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
-    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
+    `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
+    `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
+    `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
+    `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
+    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
   root.append(surface, fx, bar)
 
   let active = false
@@ -145,7 +145,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     slot: Slot | null
   } | null = null
   let editing: { el: Element; finish: (keep: boolean) => void } | null = null
-  let lastClick: { el: Element | null; at: number } = { el: null, at: 0 }
+  // `from` is what was selected before the first click of a double-click, so a second one climbs from there.
+  let lastClick: { el: Element | null; at: number; from: Element | null } = { el: null, at: 0, from: null }
+  let crumbs: Element[] = []
   let frame = 0
   let scroller = 0
   let rev = 0
@@ -582,7 +584,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   const barName = bar.querySelector(".mv-name")!
-  const barButtons = bar.querySelectorAll("button")
+  const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
+  let barTrail = ""
   const sizes = new Map<string, [number, number]>()
   const isFlow = (el: Element) => env.isPage(el) && shown(el) && !outOfFlow(el)
   const nextFlow = (n: Element | null) => {
@@ -592,7 +595,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const sizeOf = (el: HTMLElement, key: string) => {
     let s = sizes.get(key)
     if (!s) {
-      if (el !== bar) el.style.cssText = ""
+      // Measured where nothing squeezes it, so a bar last drawn at the right edge isn't measured narrower.
+      el.style.cssText = ""
       s = [el.offsetWidth, el.offsetHeight]
       if (s[0] && s[1]) sizes.set(key, s)
     }
@@ -697,7 +701,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const second = first && nextFlow(first.nextElementSibling)
     const across = !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4
     const inFlow = !!second && (selected === first || selected === second || isFlow(selected))
-    const title = nameOf(selected)
+    const path: Element[] = []
+    for (let up = parent; path.length < 3 && movable(up); up = up.parentElement) path.unshift(up)
+    crumbs = path
+    const trail = [...path, selected].map(nameOf).join(" › ")
     const able: Record<string, boolean> = {
       parent: movable(parent),
       earlier: inFlow && selected !== first,
@@ -707,9 +714,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     flush()
     bar.dataset.axis = across ? "x" : "y"
-    if (barName.textContent !== title) barName.textContent = title
+    if (barTrail !== trail) {
+      barTrail = trail
+      const refocus = !!barName.querySelector(":focus-visible")
+      barName.replaceChildren()
+      for (const [at, el] of path.entries()) {
+        const crumb = Object.assign(doc.createElement("button"), { type: "button", textContent: nameOf(el) })
+        crumb.title = `Select ${crumb.textContent}`
+        crumb.dataset.at = String(at)
+        const sep = Object.assign(make("span", "mv-sep"), { textContent: "›" })
+        sep.setAttribute("aria-hidden", "true")
+        barName.append(crumb, sep)
+      }
+      const here = Object.assign(make("span", ""), { textContent: nameOf(selected), title: nameOf(selected) })
+      here.setAttribute("aria-current", "location")
+      barName.append(here)
+      if (refocus) barName.querySelector<HTMLElement>("button:last-of-type")?.focus()
+    }
     for (const button of barButtons) button.disabled = !able[button.dataset.do!]
-    const [bw, bh] = sizeOf(bar, `b${title}`)
+    const [bw, bh] = sizeOf(bar, `b${trail}`)
     const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
     bar.style.cssText = `left:${Math.max(4, Math.min(innerWidth - bw - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - bh - 4, top))}px`
   }
@@ -977,10 +1000,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return choose(items.includes(item) ? rest : [...rest, item])
     }
     if (item && env.activate?.(item)) return choose([])
-    const again = was.under && lastClick.el === was.under && e.timeStamp - lastClick.at < 400
-    lastClick = { el: was.under, at: e.timeStamp }
-    if (again && was.under && editable(was.under)) return editText(was.under)
-    select(was.under)
+    if (item && lastClick.el === item && e.timeStamp - lastClick.at < 400) {
+      const from = lastClick.from?.contains(item) ? lastClick.from : item
+      lastClick = { el: null, at: 0, from: null }
+      if (editable(item)) return editText(item)
+      return select(movable(from.parentElement) ? from.parentElement : from)
+    }
+    lastClick = { el: item, at: e.timeStamp, from: selected }
+    select(item)
   })
   surface.addEventListener("pointercancel", () => {
     press = marquee = null
@@ -1008,9 +1035,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     remove: (el) => remove(el),
   }
   bar.addEventListener("click", (e) => {
-    const name = e.target instanceof Element ? e.target.closest("button")?.dataset.do : undefined
-    if (name && selected) acts[name]!(selected)
+    const button = e.target instanceof Element ? e.target.closest("button") : null
+    if (!button || !selected) return
+    const { at, do: name } = button.dataset
+    if (at) {
+      hovered = null
+      return select(crumbs[+at]!)
+    }
+    acts[name!]!(selected)
   })
+  // A crumb under the pointer or the focus outlines the element it selects.
+  const point = (e: Event) => {
+    const at = !e.type.endsWith("out") && e.target instanceof HTMLElement ? e.target.dataset.at : undefined
+    const el = at ? crumbs[+at]! : null
+    if (el === hovered) return
+    hovered = el
+    redraw()
+  }
+  for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) bar.addEventListener(type, point)
   function onKey(e: KeyboardEvent) {
     const from = e.composedPath()[0]
     if (busy) return
@@ -1291,7 +1333,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   return { start, stop, undo, redo, reset, revert, select, changes, published }
 }
 
-/** Reads --hi, --hi-fill, --sf, --ink, --float and, if set, --guide from the shadow root that holds the layer. */
+/** Reads --hi, --hi-fill, --sf and, if set, --guide and the --mv-* properties from the shadow root that holds the layer. */
 export const MOVE_CSS: string =
   ".mv{position:fixed;inset:0;pointer-events:none;font:500 11px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
   ".mv-surface{position:fixed;inset:0;pointer-events:auto;cursor:default;user-select:none;touch-action:pan-x pan-y pinch-zoom}.mv-surface[data-drag]{cursor:grabbing!important;touch-action:none}" +
@@ -1302,13 +1344,31 @@ export const MOVE_CSS: string =
   ".mv-line{border-radius:2px;background:var(--hi);box-shadow:0 0 0 1.5px var(--sf)}" +
   ".mv-guide{background:var(--guide,#e5398c)}.mv-snap{outline:1px solid var(--guide,#e5398c);outline-offset:-.5px}" +
   ".mv-tag{padding:2px 5px;border-radius:4px;background:var(--hi-fill);color:#fff;font:500 10px/14px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:pre;max-width:60vw;overflow:hidden;text-overflow:ellipsis}" +
-  ".mv-bar{position:fixed;display:flex;align-items:center;gap:1px;padding:3px;border-radius:9px;background:var(--sf);color:var(--ink);box-shadow:var(--float);pointer-events:auto;user-select:none}.mv-bar[hidden]{display:none}" +
-  ".mv-bar button{all:unset;position:relative;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;cursor:pointer;transition:scale 150ms ease-out}.mv-bar button::before{content:'';position:absolute;inset:-7px 0}" +
-  "@media(hover:hover) and (pointer:fine){.mv-bar button:not(:disabled):hover{background:color-mix(in oklab,var(--ink) 8%,transparent)}}" +
-  ".mv-bar button:focus-visible{outline:2px solid var(--hi);outline-offset:-2px}.mv-bar button:not(:disabled):active{scale:.96}.mv-bar button:disabled{opacity:.3;cursor:default}" +
-  ".mv-bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.mv-bar[data-axis=x] [data-do=earlier] svg,.mv-bar[data-axis=x] [data-do=later] svg{rotate:-90deg}" +
-  ".mv-name{max-width:14rem;padding:0 6px;overflow:hidden;font:500 11px/28px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}" +
-  ".mv-bar i{width:1px;height:16px;margin:0 3px;background:color-mix(in oklab,var(--ink) 14%,transparent)}" +
+  // The bar is a dark pill on any page. Every --mv-* property is optional and falls back to the look below.
+  ".mv{color-scheme:var(--mv-scheme,light dark)}" +
+  ".mv-bar{position:fixed;box-sizing:border-box;display:flex;align-items:center;gap:2px;max-width:calc(100vw - 8px);padding:4px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-bar[hidden]{display:none}" +
+  ".mv-bar button,.mv-seg button{all:unset;box-sizing:border-box;position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border-radius:8px;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
+  ".mv-bar [data-do]{width:28px;padding:0}.mv-bar button::before{content:'';position:absolute;inset:-5px 0}" +
+  "@media(hover:hover){.mv-bar button:not(:disabled,[aria-pressed=true],[aria-expanded=true]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--mv-pill-ink-hover,#fafafa)}}" +
+  ".mv-bar button:is([aria-pressed=true],[aria-expanded=true]){background:var(--mv-pill-on,#fafafa);color:var(--mv-pill-on-ink,#0a0a0a)}" +
+  ".mv-bar button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}" +
+  ":is(.mv-bar,.mv-seg) button:not(:disabled):active{scale:.96}:is(.mv-bar,.mv-seg) button:disabled{opacity:.5;cursor:default}" +
+  ".mv-bar svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.mv-bar[data-axis=x] [data-do=earlier] svg,.mv-bar[data-axis=x] [data-do=later] svg{rotate:-90deg}" +
+  // The path to the selection: ancestors give way to the selected element's own name when the bar runs out of room.
+  ".mv-name{display:flex;align-items:center;min-width:0;padding:0 2px;font:500 11px/28px ui-monospace,SFMono-Regular,Menlo,monospace}" +
+  ".mv-name>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+  ".mv-name button{display:block;flex:0 100 auto;min-width:28px;max-width:12rem;padding:0 6px;border-radius:6px;font:inherit}" +
+  ".mv-name [aria-current]{flex:0 1 auto;max-width:16rem;padding:0 6px;color:var(--mv-pill-ink-hover,#fafafa)}" +
+  ".mv-sep{flex:none;opacity:.45}.mv-bar i{flex:none;width:4px}" +
+  // A floating surface for panels next to the bar. It follows the color scheme: light-dark() reads --mv-scheme.
+  ".mv-float{--mv-ring:var(--mv-float-ring,light-dark(rgb(0 0 0/10%),rgb(255 255 255/10%)));box-sizing:border-box;border-radius:12px;background:var(--mv-float-bg,light-dark(#fff,#171717));color:var(--mv-float-ink,light-dark(#404040,#e5e5e5));box-shadow:0 0 0 1px var(--mv-ring),var(--mv-float-shadow,0 4px 6px -1px rgb(0 0 0/10%),0 2px 4px -2px rgb(0 0 0/10%));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto}" +
+  ".mv-input{box-sizing:border-box;height:28px;margin:0;padding:0 8px;border:1px solid var(--mv-ring);border-radius:6px;background:none;color:inherit;font:400 12px/26px ui-sans-serif,system-ui,sans-serif;outline:0}" +
+  ".mv-seg{display:inline-flex;gap:2px}.mv-seg button{border-radius:6px}" +
+  "@media(hover:hover){.mv-seg button:not(:disabled,[aria-pressed=true]):hover{background:var(--mv-float-hover,light-dark(rgb(0 0 0/5%),rgb(255 255 255/8%)))}}" +
+  ".mv-seg button[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}" +
+  ":is(.mv-input,.mv-seg button):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
+  ".mv-label{color:var(--mv-float-muted,light-dark(#737373,#a3a3a3));font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase}" +
+  "@media(prefers-reduced-motion:reduce){.mv-seg button{transition:none}}" +
   ".mv-field{position:fixed;box-sizing:content-box;margin:0;padding:0;border:0;outline:0;background:none;color:transparent;-webkit-text-fill-color:transparent;resize:none;overflow:hidden;pointer-events:auto}" +
   ".mv-field::selection{background:color-mix(in oklab,var(--hi) 28%,transparent)}" +
   "@media(prefers-reduced-motion:reduce){.mv-bar button{transition:none}}"

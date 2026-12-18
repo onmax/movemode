@@ -84,6 +84,6 @@ move-mode {
 | `--hi`      | Outlines, drop line, and focus ring |
 | `--hi-fill` | Size and position tag background    |
 | `--guide`   | Alignment guides, pink by default   |
-| `--sf`      | Element toolbar background          |
-| `--ink`     | Element toolbar icons               |
-| `--float`   | Element toolbar shadow              |
+| `--sf`      | Edge around the drop line           |
+
+The element toolbar is a dark pill on light and dark pages. Its `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.

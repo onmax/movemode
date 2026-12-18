@@ -64,7 +64,7 @@ Returns an ordinal string such as `"2nd"` for `ordinal(2)`. Exported from `movem
 | `MOVE_GUIDE`       | `movemode/change` | One-paragraph instructions telling an agent how to read text |
 | `MoveChangeSchema` | `movemode/change` | `valibot` schema for `MoveChange`; rejects empty changes     |
 
-`MOVE_CSS` reads `--hi`, `--hi-fill`, `--sf`, `--ink`, `--float`, and optional `--guide` from the shadow host. See [Colors](/guide/installation#colors).
+`MOVE_CSS` reads `--hi`, `--hi-fill`, `--sf`, and optional `--guide` and `--mv-*` properties from the shadow host. See [Colors](/guide/installation#colors).
 
 ## MoveTool
 
