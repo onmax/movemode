@@ -69,6 +69,61 @@ test("formatting words in a copy is recorded as Markdown for the copy, under the
   })
 })
 
+test("a copy of a styled and retyped element says so on the copy, so the agent can make it from the source", async () => {
+  await withFrame(async ({ page, read, changes }) => {
+    await page.mouse.click(P1.x, P1.y)
+    await read(() => window.tool.setStyle(document.querySelector("#p1"), "font-size", "20px"))
+    await retype(page, "Two")
+    await page.keyboard.press("ControlOrMeta+D")
+    assert.equal(
+      await read(() => document.querySelector("#p1").nextElementSibling.outerHTML),
+      '<p style="font-size: 20px;">Two</p>',
+    )
+    const [original, copy, ...rest] = await changes()
+    assert.equal(rest.length, 0)
+    for (const change of [original, copy]) valid(change)
+    assert.equal(original.cloned, undefined)
+    assert.equal(copy.target.selector, "#p1")
+    assert.equal(copy.cloned.to.index, 2)
+    // The source has the published element: the copy's lines say everything it differs by.
+    assert.deepEqual(copy.style, [{ prop: "font-size", from: "14px", to: "20px" }])
+    assert.deepEqual(copy.text, { from: "One", to: "Two" })
+    assert.match(lines(copy)[1], /^Duplicated: a copy is now 2nd of 3 in section .+, after p "One" and before p /)
+    assert.deepEqual(lines(copy).slice(2, 5), ["On the copy:", "Style: font-size 14px → 20px", 'Text: "One" → "Two"'])
+
+    // An edit to the original after the copy was made stays the original's.
+    await read(() => window.tool.setStyle(document.querySelector("#p1"), "color", "red"))
+    const [, again] = await changes()
+    assert.deepEqual(again.style, copy.style)
+  })
+})
+
+test("a copy of an element whose children were retyped, nudged and deleted carries them inside the copy", async () => {
+  const NESTED = PAGE.replace('<div id="a">A</div>', '<div id="a"><span id="a1">A</span><b id="a2">!</b></div>')
+  await withFrame(async ({ page, read, changes }) => {
+    // A click gives the frame the keyboard.
+    await page.mouse.click(A.x, A.y)
+    await read(() => window.tool.select(document.querySelector("#a1")))
+    await retype(page, "Z")
+    await page.keyboard.press("Alt+ArrowRight")
+    await read(() => window.tool.select(document.querySelector("#a2")))
+    await page.keyboard.press("Backspace")
+    await read(() => window.tool.select(document.querySelector("#a")))
+    await page.keyboard.press("ControlOrMeta+D")
+    const entries = await changes()
+    for (const change of entries) valid(change)
+    const inside = entries.filter((change) => change.cloned?.within)
+    assert.deepEqual(
+      inside.map((change) => [change.target.selector, change.text, change.shift, change.removed]),
+      [
+        ["#a1", { from: "A", to: "Z" }, { dx: 1, dy: 0 }, undefined],
+        ["#a2", undefined, undefined, true],
+      ],
+    )
+    assert.equal(lines(inside[0])[1], 'Inside a copy: the copy of div "A!" `#a` holds a copy of this element.')
+  }, NESTED)
+})
+
 test("with panel: false, Control+D still copies and S does nothing", async () => {
   await withFrame(async ({ page, read, changes, ids }) => {
     await read(

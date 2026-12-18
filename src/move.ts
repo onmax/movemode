@@ -176,8 +176,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const undone: Op[] = []
   const shifts = new Map<Element, Spot & { base: [number, number]; inline: string }>()
   const removed = new Map<Element, { value: string; priority: string }>()
-  // Each node of a copy, with the published element it copies and the copy that holds it.
-  const twins = new Map<Element, { of: Element; copy: Element }>()
+  // Each node of a copy, with the published element it copies, the copy that holds it, and the kinds of edit the node
+  // it was copied from had then: the copy carries them, and the source has only the published element.
+  const twins = new Map<Element, { of: Element; copy: Element; kinds: Set<Op["kind"]> }>()
 
   // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three carry style.
   const styleOf = (el: Element) => (el as HTMLElement).style
@@ -571,7 +572,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const copy = el.cloneNode(true) as Element
       const from = [el, ...el.querySelectorAll("*")]
       for (const [i, node] of [copy, ...copy.querySelectorAll("*")].entries()) {
-        twins.set(node, { of: twins.get(from[i]!)?.of ?? from[i]!, copy })
+        const source = from[i]!
+        const kinds = new Set(twins.get(source)?.kinds)
+        for (const op of done) if (op.el === source && op.kind !== "duplicate") kinds.add(op.kind)
+        twins.set(node, { of: twins.get(source)?.of ?? source, copy, kinds })
+        const props = styled.get(source)
+        if (props) styled.set(node, new Set(props))
+        const hidden = removed.get(source)
+        if (hidden) removed.set(node, hidden)
+        const shifted = shifts.get(source)
+        if (shifted && node !== copy) shifts.set(node, { ...shifted })
         node.removeAttribute("id")
       }
       const shift = shifts.get(el)
@@ -1991,8 +2001,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function changes(): MoveEntry[] {
     finishEdits(true)
-    // A deleted copy leaves nothing to make, and neither does what it holds.
-    const els = touched().filter((el) => {
+    const did = (el: Element, kind: Op["kind"]) =>
+      !!twins.get(el)?.kinds.has(kind) || done.some((op) => op.el === el && op.kind === kind)
+    // A copy also holds what was done inside the element it copies. A deleted copy leaves nothing to make, and neither
+    // does what it holds.
+    const els = [
+      ...new Set(
+        touched().flatMap((el) =>
+          twins.get(el)?.copy === el
+            ? [el, ...[...el.querySelectorAll("*")].filter((node) => twins.get(node)?.kinds.size || removed.has(node))]
+            : [el],
+        ),
+      ),
+    ].filter((el) => {
       const copy = twins.get(el)?.copy
       return !copy || !removed.has(copy)
     })
@@ -2002,7 +2023,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const gliding = [...glides].map((glide) => [glide, glide.currentTime] as const)
     for (const [glide] of gliding) glide.currentTime = GLIDE
     const at = { x: scrollX, y: scrollY }
-    const did = (el: Element, kind: Op["kind"]) => done.some((op) => op.el === el && op.kind === kind)
     const now = new Map(
       els.map((el) => {
         const gone = removed.has(el)
