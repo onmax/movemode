@@ -69,9 +69,17 @@ export function createTargets(): Targets {
     const tag = element.localName
     const parent = element.parentElement
     if (!parent) return tag
-    const same = [...parent.children].filter((child) => child.localName === tag)
-    if (tag === "table" && parent === tableRoot) return `table:nth-child(${same.indexOf(element) + 1} of table)`
-    return same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(element) + 1})` : tag
+    let index = 1
+    for (let n = element.previousElementSibling; n; n = n.previousElementSibling) if (n.localName === tag) index++
+    let more = index > 1
+    if (!more)
+      for (let n = element.nextElementSibling; n; n = n.nextElementSibling)
+        if (n.localName === tag) {
+          more = true
+          break
+        }
+    if (tag === "table" && parent === tableRoot) return `table:nth-child(${index} of table)`
+    return more ? `${tag}:nth-of-type(${index})` : tag
   }
 
   function unique(root: ParentNode, selector: string): Element | null {
@@ -79,32 +87,23 @@ export function createTargets(): Targets {
     return found.length === 1 ? found[0]! : null
   }
 
-  const autoIds = [
-    /^:[\w-]+:$/,
-    /^«[^»]*»$/,
-    /^_r_[\w-]+_$/,
-    /^radix-/,
-    /^headlessui-/,
-    /^reka-/,
-    /^v-\d/,
-    /^data-v-/,
-    /^ember\d/,
-    /^[\da-f-]{8,}$/i,
-  ]
+  const autoId = /^(?::[\w-]+:$|«[^»]*»$|_r_[\w-]+_$|(?:radix|headlessui|reka)-|v-\d|data-v-|ember\d|[\da-fA-F-]{8,}$)/
 
   function isAutoId(id: string): boolean {
-    if (autoIds.some((pattern) => pattern.test(id))) return true
-    const digits = id.replace(/\D/g, "").length
-    return id.length >= 6 && digits / id.length > 0.5
+    return autoId.test(id) || (id.length >= 6 && id.replace(/\D/g, "").length / id.length > 0.5)
   }
 
   function stableSelector(element: Element, root: ParentNode): string | undefined {
-    const candidates: string[] = []
     const id = element.getAttribute("id")
-    if (id && !isAutoId(id)) candidates.push(/^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `[id=${attr(id)}]`)
+    if (id && !isAutoId(id)) {
+      const selector = /^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `[id=${attr(id)}]`
+      if (unique(root, selector) === element) return selector
+    }
     const testId = element.getAttribute("data-testid")
-    if (testId) candidates.push(`[data-testid=${attr(testId)}]`)
-    return candidates.find((candidate) => unique(root, candidate) === element)
+    if (testId) {
+      const selector = `[data-testid=${attr(testId)}]`
+      if (unique(root, selector) === element) return selector
+    }
   }
 
   function viewSelector(element: Element, root: ParentNode): string | undefined {
@@ -152,8 +151,8 @@ export function createTargets(): Targets {
   }
 
   function labelOf(element: Element): string {
-    const visible = "innerText" in element && typeof element.innerText === "string" && element.innerText
-    const text = (visible || element.getAttribute("alt") || "").trim().replace(/\s+/g, " ")
+    const raw = "innerText" in element ? (element as HTMLElement).innerText : ""
+    const text = (typeof raw === "string" && raw ? raw : element.getAttribute("alt") || "").trim().replace(/\s+/g, " ")
     const name = element.tagName.toLowerCase()
     return text ? `${name} "${text.length > 40 ? text.slice(0, 40) + "…" : text}"` : name
   }
