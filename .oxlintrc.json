@@ -15,7 +15,7 @@
   },
   "overrides": [
     {
-      "files": ["test/**"],
+      "files": ["test/**", "bench/**"],
       "rules": {
         "no-shadow": "off",
         "unicorn/consistent-function-scoping": "off"
