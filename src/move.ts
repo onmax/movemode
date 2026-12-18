@@ -1913,10 +1913,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (from instanceof HTMLElement && (from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName)))
       return
     if (from instanceof Node && panel.contains(from)) return
+    // In the bar, Tab moves between its buttons and Escape leaves them for the selection on the page.
+    const inBar = from instanceof HTMLElement && bar.contains(from)
+    if (inBar && e.key === "Tab") return
     const onButton = from instanceof HTMLElement && from.tagName === "BUTTON"
     const mod = e.metaKey || e.ctrlKey
     let used = true
-    if (e.key === "Escape") {
+    if (inBar && e.key === "Escape") from.blur()
+    else if (e.key === "Escape") {
       press = marquee = null
       redraw()
       if (drag) endDrag(false)
