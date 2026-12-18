@@ -137,8 +137,9 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await page.keyboard.press("Control+D")
   assert.equal(await cards(), before + 1)
 
-  // Font size 20 in the style panel, which stays open from the heading.
+  // Font size 20 in the style panel, which opens from the bar's style button.
   await click("#features h2")
+  await page.keyboard.press("s")
   await page.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
   assert.equal(await page.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
