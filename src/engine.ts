@@ -2,8 +2,9 @@ export { ENGINE_WASM } from "./engine.wasm.ts"
 
 /**
  * The geometry a drag and a marquee repeat on every pointer move, in WebAssembly or in plain JavaScript, with the same
- * answers. Each kernel reads `count` rects packed five floats apiece in `rects`: left, top, right and bottom in
- * viewport pixels, then one value of its own. It reads at most `capacity` rects and ignores the rest.
+ * answers, bit for bit: both compute in doubles, as JavaScript does. Each kernel reads `count` rects packed five numbers
+ * apiece in `rects`: left, top, right and bottom in viewport pixels, then one value of its own. It reads at most
+ * `capacity` rects and ignores the rest.
  */
 export type MoveEngine = {
   capacity: number
@@ -13,7 +14,7 @@ export type MoveEngine = {
    * and returns how many.
    */
   enclosed(
-    rects: Float32Array,
+    rects: Float64Array,
     count: number,
     left: number,
     top: number,
@@ -30,7 +31,7 @@ export type MoveEngine = {
    * a y guide.
    */
   snap(
-    rects: Float32Array,
+    rects: Float64Array,
     count: number,
     left: number,
     top: number,
@@ -39,7 +40,7 @@ export type MoveEngine = {
     reach: number,
     hold: number,
     near: number,
-    out: Float32Array,
+    out: Float64Array,
   ): number
 }
 
@@ -68,9 +69,9 @@ export async function createEngine(base64: string): Promise<MoveEngine> {
   const wasm = instance.exports as unknown as EngineExports
   const capacity = wasm.mm_capacity()
   // The engine's memory never grows, so these views stay valid.
-  const input = new Float32Array(wasm.memory.buffer, wasm.mm_input(), capacity * 5)
-  const output = new Float32Array(wasm.memory.buffer, wasm.mm_output(), capacity)
-  const load = (rects: Float32Array, count: number) => {
+  const input = new Float64Array(wasm.memory.buffer, wasm.mm_input(), capacity * 5)
+  const output = new Float64Array(wasm.memory.buffer, wasm.mm_output(), capacity)
+  const load = (rects: Float64Array, count: number) => {
     const n = Math.min(count, capacity)
     input.set(rects.length === n * 5 ? rects : rects.subarray(0, n * 5))
     return n
@@ -79,12 +80,12 @@ export async function createEngine(base64: string): Promise<MoveEngine> {
     capacity,
     enclosed(rects, count, left, top, right, bottom, out) {
       const found = wasm.mm_enclosed(load(rects, count), left, top, right, bottom)
-      for (let i = 0; i < found; i++) out[i] = output[i]!
+      out.set(output.subarray(0, found))
       return found
     },
     snap(rects, count, left, top, right, bottom, reach, hold, near, out) {
       const found = wasm.mm_snap(load(rects, count), left, top, right, bottom, reach, hold, near)
-      for (let i = 0; i < 14; i++) out[i] = output[i]!
+      out.set(output.subarray(0, 14))
       return found
     },
   }

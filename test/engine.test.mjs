@@ -23,11 +23,11 @@ function random(seed) {
   }
 }
 
-// Boxes on a half-pixel grid, so ties and exact touches happen. Each rect's fifth float is the end of its subtree for
+// Boxes on a grid of sixths of a pixel, so ties and exact touches happen, and so do values a float32 would round. Each rect's fifth float is the end of its subtree for
 // `enclosed` (from a random walk of depths) or random flags for `snap`.
 function scene(rand, count, kernel) {
-  const rects = new Float32Array(count * 5)
-  const at = (span) => Math.round(rand() * span * 2) / 2
+  const rects = new Float64Array(count * 5)
+  const at = (span) => Math.round(rand() * span * 6) / 6
   const open = []
   let depth = 0
   for (let i = 0; i < count; i++) {
@@ -50,7 +50,7 @@ function enclosed(engine, { rects, box }, count = rects.length / 5) {
   return Array.from(out.subarray(0, found))
 }
 function snap(engine, { rects, box }, reach, count = rects.length / 5) {
-  const out = new Float32Array(14)
+  const out = new Float64Array(14)
   const found = engine.snap(rects, count, ...box, reach, 12, 160, out)
   return [found, ...out]
 }

@@ -1,5 +1,6 @@
 //! The geometry kernels of movemode's drag and marquee, compiled to WebAssembly.
 //! `src/engine.ts` loads the .wasm and holds the same kernels in JavaScript as the fallback.
+//! Every number is an `f64`, as in JavaScript, so both round alike and the tool gets the same answer from either.
 
 // No standard library in the .wasm: no allocator, no I/O, a smaller file. Tests run natively and keep std.
 #![cfg_attr(not(test), no_std)]
@@ -48,21 +49,20 @@ pub struct Guide {
 /// Which rects the marquee fully encloses, in input order, as `boxSelect` decides.
 /// A rect's fifth value is the index just past its last descendant among the rects, so an enclosed
 /// rect claims its descendants and they are not listed. Writes the indices to `out`, returns how many.
-pub fn enclosed(rects: &[f32], marquee: Bounds, out: &mut [f32]) -> usize {
+pub fn enclosed(rects: &[f64], marquee: Bounds, out: &mut [f64]) -> usize {
     let mut found = 0;
     let mut until = 0.0;
     // `as_chunks` views the floats as rects of five; the pattern names each float, `enumerate` adds the index.
     for (i, &[left, top, right, bottom, end]) in rects.as_chunks::<STRIDE>().0.iter().enumerate() {
-        let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
         if left >= marquee.left
             && top >= marquee.top
             && right <= marquee.right
             && bottom <= marquee.bottom
             && i as f64 >= until
         {
-            out[found] = i as f32;
+            out[found] = i as f64;
             found += 1;
-            until = f64::from(end);
+            until = end;
         }
     }
     found
@@ -77,11 +77,10 @@ fn lines(a: f64, b: f64) -> [f64; 3] {
 
 /// The best horizontal and vertical alignment of `dragged` to the candidates, as `snapTo` scores it.
 /// A rect's fifth value holds the `HOME` and `HOLDER` flags. `None` means no guide on that axis.
-pub fn snap(rects: &[f32], dragged: Bounds, limits: Limits) -> [Option<Guide>; 2] {
+pub fn snap(rects: &[f64], dragged: Bounds, limits: Limits) -> [Option<Guide>; 2] {
     let b = dragged;
     let mut best: [Option<Guide>; 2] = [None, None];
     for (to, &[left, top, right, bottom, flags]) in rects.as_chunks::<STRIDE>().0.iter().enumerate() {
-        let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
         // `as` saturates: a float that is not a whole number in range still gives a valid u32.
         let flags = flags as u32;
         let gx = (left - b.right).max(0.0).max(b.left - right);
@@ -117,20 +116,20 @@ pub fn snap(rects: &[f32], dragged: Bounds, limits: Limits) -> [Option<Guide>; 2
 }
 
 /// Writes one axis of the snap output: the guide's numbers, or -1 and zeros when there is none.
-fn write_guide(guide: Option<Guide>, out: &mut [f32]) {
+fn write_guide(guide: Option<Guide>, out: &mut [f64]) {
     let values = match guide {
         Some(g) => [g.to as f64, g.edge as f64, g.to_edge as f64, g.at, g.from, g.till, g.by],
         None => [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     };
     for (slot, value) in out.iter_mut().zip(values) {
-        *slot = value as f32;
+        *slot = value;
     }
 }
 
 // What JavaScript reads and writes. `static mut` is global memory Rust cannot prove is used safely,
 // so each access sits in an `unsafe` block that says why it is fine.
-static mut INPUT: [f32; CAPACITY * STRIDE] = [0.0; CAPACITY * STRIDE];
-static mut OUTPUT: [f32; CAPACITY] = [0.0; CAPACITY];
+static mut INPUT: [f64; CAPACITY * STRIDE] = [0.0; CAPACITY * STRIDE];
+static mut OUTPUT: [f64; CAPACITY] = [0.0; CAPACITY];
 
 fn floats(count: u32) -> usize {
     (count as usize).min(CAPACITY) * STRIDE
@@ -139,12 +138,12 @@ fn floats(count: u32) -> usize {
 // `no_mangle` keeps the export's name as written; `extern "C"` gives it the plain calling convention
 // WebAssembly exports use. JavaScript sees each as a function on `instance.exports`.
 #[unsafe(no_mangle)]
-pub extern "C" fn mm_input() -> *mut f32 {
+pub extern "C" fn mm_input() -> *mut f64 {
     (&raw mut INPUT).cast()
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn mm_output() -> *mut f32 {
+pub extern "C" fn mm_output() -> *mut f64 {
     (&raw mut OUTPUT).cast()
 }
 
@@ -159,8 +158,8 @@ pub extern "C" fn mm_enclosed(count: u32, left: f64, top: f64, right: f64, botto
     // so these are the only references to the two buffers while this call runs.
     let (rects, out) = unsafe {
         (
-            core::slice::from_raw_parts((&raw const INPUT).cast::<f32>(), floats(count)),
-            core::slice::from_raw_parts_mut((&raw mut OUTPUT).cast::<f32>(), CAPACITY),
+            core::slice::from_raw_parts((&raw const INPUT).cast::<f64>(), floats(count)),
+            core::slice::from_raw_parts_mut((&raw mut OUTPUT).cast::<f64>(), CAPACITY),
         )
     };
     enclosed(rects, Bounds { left, top, right, bottom }, out) as u32
@@ -182,8 +181,8 @@ pub extern "C" fn mm_snap(
     // SAFETY: as in `mm_enclosed`, nothing else references the buffers during this call.
     let (rects, out) = unsafe {
         (
-            core::slice::from_raw_parts((&raw const INPUT).cast::<f32>(), floats(count)),
-            core::slice::from_raw_parts_mut((&raw mut OUTPUT).cast::<f32>(), CAPACITY),
+            core::slice::from_raw_parts((&raw const INPUT).cast::<f64>(), floats(count)),
+            core::slice::from_raw_parts_mut((&raw mut OUTPUT).cast::<f64>(), CAPACITY),
         )
     };
     let [x, y] = snap(rects, Bounds { left, top, right, bottom }, Limits { reach, hold, near });
@@ -209,13 +208,13 @@ mod tests {
 
     const LIMITS: Limits = Limits { reach: 6.0, hold: 12.0, near: 160.0 };
 
-    fn rect(left: f32, top: f32, right: f32, bottom: f32, extra: f32) -> [f32; STRIDE] {
+    fn rect(left: f64, top: f64, right: f64, bottom: f64, extra: f64) -> [f64; STRIDE] {
         [left, top, right, bottom, extra]
     }
     fn bounds(left: f64, top: f64, right: f64, bottom: f64) -> Bounds {
         Bounds { left, top, right, bottom }
     }
-    fn picked(rects: &[[f32; STRIDE]], marquee: Bounds) -> Vec<f32> {
+    fn picked(rects: &[[f64; STRIDE]], marquee: Bounds) -> Vec<f64> {
         let mut out = vec![0.0; rects.len()];
         let found = enclosed(rects.as_flattened(), marquee, &mut out);
         out.truncate(found);
@@ -242,7 +241,7 @@ mod tests {
 
     #[test]
     fn enclosed_finds_nothing_in_no_rects() {
-        assert_eq!(picked(&[], bounds(0.0, 0.0, 100.0, 100.0)), Vec::<f32>::new());
+        assert_eq!(picked(&[], bounds(0.0, 0.0, 100.0, 100.0)), Vec::<f64>::new());
     }
 
     #[test]
@@ -264,7 +263,7 @@ mod tests {
 
     #[test]
     fn snap_matches_centers_only_with_centers() {
-        let rects = [rect(0.0, 300.0, 250.0, 350.0, HOME as f32)];
+        let rects = [rect(0.0, 300.0, 250.0, 350.0, HOME as f64)];
         let [x, _] = snap(rects.as_flattened(), bounds(100.0, 100.0, 150.0, 150.0), LIMITS);
         assert_eq!(x.unwrap().by, 0.0);
         assert_eq!((x.unwrap().edge, x.unwrap().to_edge), (1, 1));
@@ -275,16 +274,16 @@ mod tests {
         let far = rect(100.0, 400.0, 150.0, 450.0, 0.0);
         let dragged = bounds(100.0, 100.0, 150.0, 150.0);
         assert_eq!(snap(&far, dragged, LIMITS), [None, None]);
-        let home = rect(100.0, 400.0, 150.0, 450.0, HOME as f32);
+        let home = rect(100.0, 400.0, 150.0, 450.0, HOME as f64);
         assert_eq!(snap(&home, dragged, LIMITS)[0].unwrap().by, 0.0);
     }
 
     #[test]
     fn snap_reaches_farther_to_the_holder() {
-        let rects = [rect(110.0, 0.0, 300.0, 300.0, (HOME | HOLDER) as f32)];
+        let rects = [rect(110.0, 0.0, 300.0, 300.0, (HOME | HOLDER) as f64)];
         let dragged = bounds(100.0, 100.0, 150.0, 150.0);
         assert_eq!(snap(rects.as_flattened(), dragged, LIMITS)[0].unwrap().by, 10.0);
-        let plain = [rect(110.0, 0.0, 300.0, 300.0, HOME as f32)];
+        let plain = [rect(110.0, 0.0, 300.0, 300.0, HOME as f64)];
         assert_eq!(snap(plain.as_flattened(), dragged, LIMITS)[0], None);
     }
 

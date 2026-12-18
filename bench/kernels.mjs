@@ -15,8 +15,8 @@ const rand = () => {
 const at = (span) => Math.round(rand() * span * 64) / 64
 
 function scene(count) {
-  const enclosed = new Float32Array(count * 5)
-  const snap = new Float32Array(count * 5)
+  const enclosed = new Float64Array(count * 5)
+  const snap = new Float64Array(count * 5)
   for (let i = 0; i < count; i++) {
     const left = at(1200),
       top = at(800),
@@ -34,7 +34,7 @@ function scene(count) {
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1]
 const ids = new Uint32Array(65_536)
-const guides = new Float32Array(14)
+const guides = new Float64Array(14)
 const calls = {
   enclosed: (engine, rects, count, box) => engine.enclosed(rects, count, box[0], box[1], box[2], box[3], ids),
   snap: (engine, rects, count, box) => engine.snap(rects, count, box[0], box[1], box[2], box[3], 6, 12, 160, guides),
