@@ -162,11 +162,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     ownsText(el) &&
     Array.from(el.querySelectorAll("*")).every((child) => PHRASING.test(child.tagName))
   const outOfFlow = (el: Element) => /^(absolute|fixed)$/.test(getComputedStyle(el).position)
-  const shown = (el: Element) => {
-    if (removed.has(el) || getComputedStyle(el).display === "none") return false
+  const visibleBox = (el: Element) => {
+    if (removed.has(el)) return null
     const box = el.getBoundingClientRect()
-    return box.width > 0 || box.height > 0
+    return box.width > 0 || box.height > 0 ? box : null
   }
+  const shown = (el: Element) => !!visibleBox(el)
   const flowChildren = (parent: Element, skip?: Element) =>
     Array.from(parent.children).filter(
       (child) => child !== skip && env.isPage(child) && shown(child) && !outOfFlow(child),
