@@ -1,141 +1,172 @@
-import { createContext, domToCanvas } from "modern-screenshot"
 import * as v from "valibot"
 import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal, type MoveChange } from "../src/change.ts"
-import { createMoveTool, createTargets, MOVE_CSS, type MoveEntry, type MoveState } from "../src/index.ts"
+import { createEngine, ENGINE_WASM, type MoveEngine } from "../src/engine.ts"
+import { mountMove, MOVE_CSS, type MoveEntry, type MoveState } from "../src/index.ts"
 
+// The pill copies the ViteHub pill's values: its CSS lives in a private package.
 const CSS = `
-:host{all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;--hi:oklch(0.62 0.18 255);--hi-fill:oklch(0.56 0.18 255);--sf:#fff;--ink:#18181b;--ink-muted:#71717a;--float:0 0 0 .5px rgb(0 0 0/.18),0 1px 1px rgb(0 0 0/.06),0 3px 9px rgb(0 0 0/.06),0 6px 18px rgb(0 0 0/.03);color:var(--ink);font:13px/18px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+:host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;color-scheme:light dark;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
-button{all:unset;box-sizing:border-box;cursor:pointer}button:disabled{opacity:.35;cursor:default}
-button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--hi);outline-offset:1px}
-svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.dock{position:fixed;left:50%;bottom:12px;translate:-50% 0;display:flex;flex-direction:column;align-items:center;gap:8px;transition:translate 220ms cubic-bezier(.645,.045,.355,1)}
-:host([data-open]) .dock{translate:calc(-50% - min(208px,50vw - 50%)) 0}
-.pill{display:flex;align-items:center;gap:2px;max-width:calc(100vw - 16px);padding:4px;overflow-x:auto;scrollbar-width:none;border-radius:12px;background:var(--sf);box-shadow:var(--float);pointer-events:auto;user-select:none;white-space:nowrap}
-.pill i{width:1px;height:18px;margin:0 4px;background:color-mix(in oklab,var(--ink) 12%,transparent)}
-.pill button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:32px;height:32px;padding:0 8px;border-radius:8px;font-weight:500;transition:scale 150ms ease-out}
-.pill button::before{content:"";position:absolute;inset:-6px 0}
-.pill button:not(:disabled):active{scale:.97}
-.pill button[aria-pressed=true]{background:var(--ink);color:var(--sf)}
-.pill .review{padding:0 10px}.pill .review b{min-width:18px;padding:0 5px;border-radius:99px;background:var(--hi-fill);color:#fff;font:600 11px/18px ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}
-.pill .review b:empty{display:none}
-kbd{padding:0 4px;border-radius:4px;background:color-mix(in oklab,currentColor 12%,transparent);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace}
-.coach{max-width:calc(100vw - 24px);padding:6px 10px;border-radius:9px;background:var(--ink);color:var(--sf);font-size:12px;text-align:center;text-wrap:balance;transition:opacity 200ms ease-out}
-.coach[hidden]{display:block;opacity:0;visibility:hidden}
-.panel{position:fixed;top:8px;right:8px;bottom:8px;width:min(400px,100vw - 16px);display:flex;flex-direction:column;border-radius:14px;background:var(--sf);box-shadow:var(--float);pointer-events:auto;translate:calc(100% + 16px) 0;visibility:hidden;transition:translate 220ms cubic-bezier(.645,.045,.355,1),visibility 0s 220ms}
-:host([data-open]) .panel{translate:0 0;visibility:visible;transition-delay:0s}
-.panel header{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;font-weight:600;font-size:14px}
-.panel header span{margin-right:auto}
-.icon{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;color:var(--ink-muted)}
-.scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px 12px}
-.empty{padding:20px 4px;color:var(--ink-muted)}.empty p{margin:0 0 12px}.empty dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}.empty dt{color:var(--ink)}.empty dd{margin:0}
-ol{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0;padding:0;list-style:none}
-.card{padding:10px;border-radius:10px;box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--ink) 10%,transparent)}
-.card-head{display:flex;align-items:flex-start;gap:8px}
-.card-title{flex:1;min-width:0;border-radius:4px;font-weight:500;text-align:left;overflow-wrap:anywhere}
-.card code{display:block;margin-top:2px;overflow:hidden;color:var(--ink-muted);font:11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}
-.shots{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:8px}.shots[data-side]{grid-template-columns:repeat(2,minmax(0,1fr))}
-.shots figure{margin:0;padding:6px;border-radius:7px;background:color-mix(in oklab,var(--ink) 5%,transparent)}
-.shots figcaption{margin-bottom:4px;color:var(--ink-muted);font-size:11px;line-height:14px}
-.shots canvas{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:3px}
-.shots .wait{height:56px;border-radius:3px;background:color-mix(in oklab,var(--ink) 6%,transparent)}
-textarea{display:block;width:100%;margin-top:8px;padding:6px 8px;border:0;border-radius:7px;background:color-mix(in oklab,var(--ink) 5%,transparent);color:inherit;font:inherit;resize:none;field-sizing:content;min-height:30px}
-textarea::placeholder{color:var(--ink-muted)}
-.reads{margin-top:14px}.reads h2{margin:0 0 6px;color:var(--ink-muted);font-size:12px;font-weight:500}
-pre{margin:0;padding:10px;border-radius:10px;background:color-mix(in oklab,var(--ink) 5%,transparent);font:11.5px/17px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-details{margin-top:8px}summary{width:fit-content;border-radius:4px;color:var(--ink-muted);font-size:12px;cursor:pointer}details pre{margin-top:6px}
-footer{display:flex;gap:8px;padding:10px 12px 12px;box-shadow:0 -1px 0 color-mix(in oklab,var(--ink) 8%,transparent)}
-footer button{height:34px;padding:0 12px;border-radius:8px;font-weight:500;text-align:center;transition:scale 150ms ease-out}footer button:not(:disabled):active{scale:.97}
-.primary{flex:1;background:var(--ink);color:var(--sf)}.quiet{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--ink) 14%,transparent)}
-.cover{position:fixed;pointer-events:auto}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+kbd{display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;background:light-dark(rgb(0 0 0/6%),rgb(255 255 255/10%));font:500 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center}
+.dock{position:fixed;left:50%;bottom:12px;translate:-50% 0;display:flex;flex-direction:column;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 16px)}
+.pill{display:flex;align-items:center;gap:2px;max-width:100%;padding:4px;border:1px solid rgb(255 255 255/12%);border-radius:12px;background:rgb(17 17 17/92%);box-shadow:0 8px 24px rgb(0 0 0/25%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#d4d4d4;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
+.pill i{flex:none;width:4px}
+.pill button{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;transition:background-color 150ms cubic-bezier(.23,1,.32,1),color 150ms cubic-bezier(.23,1,.32,1)}
+.pill button[data-do=undo],.pill button[data-do=redo],.pill button[data-do=reset],.pill button[data-do=help]{padding:0}
+.pill button:disabled{opacity:.5;cursor:default}
+.pill button:not(:disabled):active{scale:.96}
+.pill button:is([aria-pressed=true],[aria-expanded=true]),.pill .primary{background:#fafafa;color:#0a0a0a}
+.pill button:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:-1px}
+.pill .primary:focus-visible{outline-color:rgb(0 0 0/45%)}
+.seg{display:inline-flex;flex:none;gap:2px}
+.readout{flex:none;display:inline-flex;align-items:center;height:28px;padding:0 8px;color:#a3a3a3;font-variant-numeric:tabular-nums}
+.readout span{display:inline-block;width:4ch;margin-right:.3em;color:#fafafa;text-align:right}
+.readout b{display:inline-block;width:2.6em;margin-left:.3em;color:#fafafa;font-weight:500}
+.note{flex:none;padding:0 8px;color:#fca5a5}.note:empty{display:none}
+.stack{display:grid}.stack>span{grid-area:1/1;text-align:center}.stack>[hidden]{display:block;visibility:hidden}
+.hint{width:min(340px,100%);padding:12px 12px 12px 14px;pointer-events:auto}
+.hint[hidden]{display:none}
+.hint header{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;color:light-dark(#0a0a0a,#fafafa);font-weight:600}
+.hint dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
+.hint dt{white-space:nowrap}.hint dd{margin:0;color:light-dark(#525252,#a3a3a3)}
+.quiet{display:grid;flex:none;place-items:center;width:28px;height:28px;border-radius:6px;color:light-dark(#737373,#a3a3a3)}
+.quiet:focus-visible,.agent summary:focus-visible,.agent .head:focus-visible{outline:1px solid light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%));outline-offset:-1px}
+.agent{position:fixed;top:12px;left:12px;display:flex;flex-direction:column;width:300px;max-height:min(560px,100vh - 88px);overflow:hidden}
+.agent .head{display:flex;flex:none;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:12px}
+.agent .head b{color:light-dark(#0a0a0a,#fafafa);font-weight:600}
+.agent .head span{margin-left:auto;color:light-dark(#737373,#a3a3a3);font-variant-numeric:tabular-nums}
+.agent .head svg{color:light-dark(#737373,#a3a3a3);transition:rotate 150ms cubic-bezier(.23,1,.32,1)}
+.agent .head[aria-expanded=false] svg{rotate:-90deg}
+.body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 12px 12px;box-shadow:inset 0 1px var(--mv-ring)}
+.body[hidden]{display:none}
+.body p{margin:8px 0}
+.body ol{display:grid;gap:4px;margin:8px 0 12px;padding:0 0 0 20px;color:light-dark(#0a0a0a,#fafafa);font-variant-numeric:tabular-nums}
+.body li{padding-left:2px;overflow-wrap:anywhere}.body li small{display:block;color:#b91c1c}
+.body h3{margin:12px 0 6px}
+pre .guide{color:light-dark(#737373,#a3a3a3)}
+pre{margin:0;padding:8px 10px;border-radius:8px;background:light-dark(rgb(0 0 0/4%),rgb(255 255 255/6%));font:400 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+details{margin-top:8px}summary{width:fit-content;padding:4px 0;border-radius:4px;color:light-dark(#737373,#a3a3a3);cursor:pointer}details pre{margin-top:4px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(hover:hover) and (pointer:fine){.pill button:not(:disabled):not([aria-pressed=true]):hover,.icon:hover,.quiet:hover{background:color-mix(in oklab,var(--ink) 7%,transparent)}.card-title:hover{text-decoration:underline}}
-@media(max-width:720px){:host([data-open]) .dock{translate:-50% 0;visibility:hidden}.panel{top:auto;height:min(70vh,560px)}}
-@media(prefers-reduced-motion:reduce){.dock,.panel,.coach,button{transition:none!important}}
+@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true],[aria-expanded=true],.primary):hover{background:rgb(255 255 255/8%);color:#fafafa}.quiet:hover,.agent .head:hover{background:light-dark(rgb(0 0 0/5%),rgb(255 255 255/8%))}}
+@media(max-width:639px){
+  .chrome{position:fixed;top:8px;left:8px;right:8px;display:flex;flex-direction:column;gap:8px}
+  .dock{position:static;translate:none;order:-1;flex-direction:column-reverse;width:auto;max-width:none}
+  .pill{flex-wrap:wrap;justify-content:center;row-gap:4px}
+  .agent{position:static;width:auto;max-height:none}.body{max-height:40vh}
+}
+@media(prefers-reduced-motion:reduce){.pill button,.agent .head svg{transition:none}}
 `
 const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`
 const UNDO = icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')
 const REDO = icon('<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>')
+const RESET = icon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>')
+const MOVE = icon('<path d="M12 2v20M2 12h20"/><path d="m9 5 3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>')
+const COPY = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>')
+const CHEVRON = icon('<path d="m6 9 6 6 6-6"/>')
 const CLOSE = icon('<path d="M18 6 6 18M6 6l12 12"/>')
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+const MOD = MAC ? "⌘" : "Ctrl "
+const STRESS = 5000
 
 const host = document.createElement("movemode-demo")
 const shadow = host.attachShadow({ mode: "open" })
-shadow.innerHTML = `<style>${CSS}${MOVE_CSS}</style>
-<div class="layer"></div>
-<div class="dock">
-  <div class="coach" hidden>Click to select. Drag onto a line to reorder, or into open space to place it; hold <kbd>⇧</kbd> for a straight line. Double-click to change its text.</div>
-  <div class="pill" role="toolbar" aria-label="Review tools">
-    <button type="button" data-tool="browse" aria-pressed="true">Browse</button>
-    <button type="button" data-tool="move" aria-pressed="false">Move <kbd>M</kbd></button>
-    <i></i>
-    <button type="button" data-do="undo" aria-label="Undo" title="Undo (⌘Z)" disabled>${UNDO}</button>
-    <button type="button" data-do="redo" aria-label="Redo" title="Redo (⇧⌘Z)" disabled>${REDO}</button>
-    <i></i>
-    <button type="button" class="review" data-do="review" aria-expanded="false">Changes <b></b></button>
-  </div>
-</div>
-<aside class="panel" aria-label="Changes">
-  <header><span>Changes</span><button type="button" class="icon" data-do="review" aria-label="Close">${CLOSE}</button></header>
-  <div class="scroll">
-    <div class="empty">
-      <p>Nothing changed yet. Switch to Move and rearrange the page: it changes only here, and what you did is written up for the agent.</p>
+shadow.innerHTML = `<style>${MOVE_CSS}${CSS}</style>
+<div class="chrome">
+  <aside class="agent mv-float" aria-label="For the agent">
+    <button type="button" class="head" aria-expanded="true" aria-controls="agent-body">
+      ${CHEVRON}<b>For the agent</b><span class="count">No changes</span>
+    </button>
+    <div class="body" id="agent-body">
+      <p class="empty">Nothing changed yet. Select something on the page and change it: each change is written here the way a coding agent reads it.</p>
+      <ol class="summaries"></ol>
+      <section class="reads" hidden>
+        <h3 class="mv-label">What the agent reads</h3>
+        <pre class="text"></pre>
+        <details><summary>As data</summary><pre class="json"></pre></details>
+      </section>
+    </div>
+  </aside>
+  <div class="dock">
+    <section class="hint mv-float" id="hint" aria-label="Shortcuts" hidden>
+      <header>Shortcuts<button type="button" class="quiet" data-do="help" aria-label="Close shortcuts">${CLOSE}</button></header>
       <dl>
         <dt>Click</dt><dd>Select an element</dd>
-        <dt>Drag to a line</dt><dd>Reorder it among its siblings, or move it to another container</dd>
-        <dt>Drag to open space</dt><dd>Place it there, snapping to the edges and centres around it</dd>
-        <dt><kbd>⇧</kbd> drag</dt><dd>Keep to a straight line, and snap from further away</dd>
-        <dt><kbd>⌘</kbd> drag</dt><dd>Drop it inside what is under the pointer</dd>
-        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move it one place</dd>
-        <dt><kbd>⌥</kbd> drag</dt><dd>Always place it, even over a sibling</dd>
-        <dt><kbd>⌥</kbd> arrows</dt><dd>Nudge it by pixels</dd>
-        <dt>Double-click</dt><dd>Change its text</dd>
-        <dt><kbd>⌫</kbd></dt><dd>Delete it</dd>
-        <dt><kbd>⇧</kbd> <kbd>↵</kbd></dt><dd>Select the parent, for a whole group</dd>
-        <dt><kbd>⌘</kbd> <kbd>Z</kbd></dt><dd>Undo</dd>
+        <dt>Double-click</dt><dd>Select its parent, or edit its text</dd>
+        <dt>Path in the bar</dt><dd>Select any ancestor</dd>
+        <dt><kbd>${MOD}B</kbd> <kbd>${MOD}I</kbd> <kbd>${MOD}U</kbd></dt><dd>Bold, italic, underline while editing text</dd>
+        <dt><kbd>${MOD}D</kbd></dt><dd>Duplicate</dd>
+        <dt><kbd>S</kbd></dt><dd>Open or close styles</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Reorder</dd>
+        <dt><kbd>${MOD}Z</kbd></dt><dd>Undo</dd>
       </dl>
-    </div>
-    <ol></ol>
-    <section class="reads" hidden>
-      <h2>What the agent reads</h2>
-      <pre class="text"></pre>
-      <details><summary>As data</summary><pre class="json"></pre></details>
     </section>
+    <div class="pill" role="toolbar" aria-label="Demo">
+      <button type="button" data-do="move" aria-pressed="true" title="Move (M)">${MOVE}Move</button>
+      <i></i>
+      <button type="button" data-do="undo" aria-label="Undo" title="Undo (${MOD}Z)" disabled>${UNDO}</button>
+      <button type="button" data-do="redo" aria-label="Redo" title="Redo (${MAC ? "⇧⌘Z" : "Ctrl Y"})" disabled>${REDO}</button>
+      <button type="button" data-do="reset" aria-label="Reset" title="Put everything back" disabled>${RESET}</button>
+      <i></i>
+      <div class="seg" role="group" aria-label="Engine">
+        <button type="button" data-engine="JS" aria-pressed="true">JS</button>
+        <button type="button" data-engine="Rust" aria-pressed="false">Rust</button>
+      </div>
+      <span class="note" role="status"></span>
+      <span class="readout" title="Median time the tool takes per pointer move, over the last drags"><span>–</span>ms / move ·<b>JS</b></span>
+      <button type="button" data-do="stress" aria-pressed="false" title="Add ${STRESS.toLocaleString("en")} elements to the page">Stress</button>
+      <i></i>
+      <button type="button" class="primary" data-do="copy">${COPY}<span class="stack"><span>Copy for agent</span><span hidden>Copied</span></span></button>
+      <button type="button" data-do="help" aria-label="Shortcuts" aria-expanded="false" aria-controls="hint">?</button>
+    </div>
   </div>
-  <footer hidden>
-    <button type="button" class="primary" data-do="copy">Copy for the agent</button>
-    <button type="button" class="quiet" data-do="reset">Discard all</button>
-  </footer>
-</aside>
+</div>
 <div class="sr" role="status"></div>`
-document.documentElement.append(host)
 
-const $ = (selector: string) => shadow.querySelector<HTMLElement>(selector)!
-const control = (act: string) => shadow.querySelector<HTMLButtonElement>(`[data-do=${act}]`)!
-const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
-  Object.assign(document.createElement(tag), { className, textContent: text })
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => shadow.querySelector<T>(selector)!
+const control = (act: string) => $<HTMLButtonElement>(`[data-do=${act}]:not(.quiet)`)
 const status = $(".sr")
-const list = $("ol")
+const hintOpen = () => !$("#hint").hidden
+const fromDemo = (e: Event) => e.composedPath().includes(host)
 
-const targets = createTargets()
+// Registered before the tool's own listeners, so the demo's keys and Escape on the hint come first, and keys pressed
+// on the demo's controls reach only them.
+addEventListener(
+  "keydown",
+  (e) => {
+    const from = e.composedPath()[0]
+    const typing =
+      from instanceof HTMLElement && (from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName))
+    if (e.key === "Escape" && hintOpen()) {
+      showHint(false)
+      e.preventDefault()
+    } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "m" || e.key === "M" || e.key === "?")) {
+      if (e.key === "?") showHint(!hintOpen())
+      else setMoving(!moving)
+      e.preventDefault()
+    } else if (!fromDemo(e) || ((e.metaKey || e.ctrlKey) && /^[yz]$/i.test(e.key))) return
+    e.stopImmediatePropagation()
+  },
+  true,
+)
+
+// The time the tool's own pointermove handling takes during a drag: window capture runs before its handler on the
+// surface, window bubble after.
+let pressedAt = 0
+type Engine = "JS" | "Rust"
+let engineName: Engine = "JS"
+const samples: Record<Engine, number[]> = { JS: [], Rust: [] }
+const dragging = (e: PointerEvent) => e.buttons === 1 && (e.target as Element).localName === "move-mode"
+addEventListener("pointermove", (e) => dragging(e) && (pressedAt = performance.now()), true)
+
 let moving = false
 let state: MoveState = { rev: 0, undo: false, redo: false, selected: null }
 let entries: MoveEntry[] = []
-let shots: {
-  rev: number
-  before: HTMLCanvasElement
-  after: HTMLCanvasElement
-  scale: number
-  x: number
-  y: number
-} | null = null
-let shooting = 0
-const notes = new WeakMap<Element, string>()
 
-const tool = createMoveTool({
-  layer: $(".layer"),
-  pathOf: (element) => targets.pathOf(element),
-  labelOf: targets.labelOf,
-  isPage: (element) => element !== host && !element.closest("drop-comments, drop-bubble, drop-ins, drop-edit"),
+const tool = mountMove({
+  ignore: (element) => element === host || !!element.closest("drop-comments, drop-bubble, drop-ins, drop-edit"),
   onChange(next) {
     const edited = next.rev !== state.rev
     state = next
@@ -145,6 +176,30 @@ const tool = createMoveTool({
   onLeave: () => setMoving(false),
   say: (text) => (status.textContent = text),
 })
+document.documentElement.append(host)
+
+addEventListener("pointermove", (e) => {
+  if (!dragging(e) || !pressedAt) return
+  const list = samples[engineName]
+  list.push(performance.now() - pressedAt)
+  if (list.length > 240) list.shift()
+  pressedAt = 0
+  readout()
+})
+
+let reading = 0
+function readout() {
+  if (reading) return
+  reading = requestAnimationFrame(() => {
+    reading = 0
+    const sorted = samples[engineName].toSorted((a, b) => a - b)
+    const mid = sorted.length >> 1
+    const median = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+    $(".readout b").textContent = engineName
+    // Browsers round performance.now() to 0.1 ms or coarser, so a median under that reads as zero.
+    $(".readout span").textContent = !sorted.length ? "–" : median < 0.05 ? "<0.1" : median.toFixed(median < 10 ? 2 : 1)
+  })
+}
 
 function setMoving(on: boolean) {
   moving = on
@@ -152,15 +207,67 @@ function setMoving(on: boolean) {
   else tool.stop()
   render(false)
 }
-const isOpen = () => host.hasAttribute("data-open")
-function setOpen(on: boolean) {
-  host.toggleAttribute("data-open", on)
-  render(false)
-  if (on) void shoot()
+
+function showHint(on: boolean) {
+  $("#hint").hidden = !on
+  control("help").setAttribute("aria-expanded", String(on))
+}
+
+let rust: Promise<MoveEngine> | null = null
+async function useEngine(name: Engine) {
+  $(".note").textContent = ""
+  if (name === "Rust") {
+    rust ??= createEngine(ENGINE_WASM)
+    const engine = await rust.catch(() => null)
+    if (!engine) {
+      $(".note").textContent = "Rust could not start in this browser, so moves stay on JS"
+      return
+    }
+    tool.useEngine(engine)
+  } else tool.useEngine(null)
+  engineName = name
+  for (const button of shadow.querySelectorAll<HTMLButtonElement>("[data-engine]"))
+    button.setAttribute("aria-pressed", String(button.dataset.engine === name))
+  readout()
+}
+
+let stress: HTMLElement | null = null
+function toggleStress() {
+  if (stress) {
+    for (const { element } of entries) if (element.closest("[data-stress]")) tool.revert(element)
+    tool.select(null)
+    stress.remove()
+    stress = null
+  } else {
+    stress = Object.assign(document.createElement("section"), { ariaLabel: "Generated elements" })
+    stress.dataset.stress = ""
+    stress.style.cssText =
+      "display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:24px 0"
+    const group = Array.from(
+      { length: 99 },
+      (_, i) =>
+        `<i data-stress style="height:14px;border-radius:3px;background:oklch(0.9 0.03 ${(i * 37) % 360})"></i>`,
+    ).join("")
+    stress.innerHTML =
+      `<div data-stress style="display:grid;grid-template-columns:repeat(11,1fr);gap:3px;padding:6px;border-radius:8px;background:oklch(0.97 0.004 90)">${group}</div>`.repeat(
+        STRESS / 100,
+      )
+    document.querySelector("main")!.prepend(stress)
+    stress.scrollIntoView({
+      block: "start",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    })
+  }
+  samples.JS.length = samples.Rust.length = 0
+  readout()
+  control("stress").setAttribute("aria-pressed", String(!!stress))
+  status.textContent = stress
+    ? `Added ${STRESS.toLocaleString("en")} elements to the page`
+    : "Removed the generated elements"
 }
 
 const short = (text: string, max = 36) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-function summary({ target, move, shift, text, removed }: MoveChange) {
+function summary({ target, move, shift, text, format, style, cloned, removed }: MoveChange) {
   const name = short(target.label)
   if (removed) return `Deleted ${name}`
   const parts = [
@@ -169,190 +276,66 @@ function summary({ target, move, shift, text, removed }: MoveChange) {
         ? `moved from ${ordinal(move.from.index)} to ${ordinal(move.to.index)} of ${move.to.of}`
         : `moved into ${short(move.to.parent.label, 28)}`),
     shift &&
-      `placed ${Math.abs(shift.dx)}px ${shift.dx < 0 ? "left" : "right"}, ${Math.abs(shift.dy)}px ${shift.dy < 0 ? "up" : "down"}${shift.aligned?.length ? `, aligned ${shift.aligned.map((guide) => guide.edge).join(" and ")}` : ""}`,
+      `placed ${[
+        shift.dx && `${Math.abs(shift.dx)}px ${shift.dx < 0 ? "left" : "right"}`,
+        shift.dy && `${Math.abs(shift.dy)}px ${shift.dy < 0 ? "up" : "down"}`,
+        shift.aligned?.length && `aligned ${shift.aligned.map((guide) => guide.edge).join(" and ")}`,
+      ]
+        .filter(Boolean)
+        .join(", ")}`,
     text && `text changed to “${short(text.to, 40)}”`,
+    format && `formatted as “${short(format.to, 40)}”`,
+    style &&
+      `styled ${style
+        .slice(0, 2)
+        .map(({ prop, to }) => `${prop} ${to}`)
+        .join(", ")}${style.length > 2 ? ` and ${style.length - 2} more` : ""}`,
   ].filter(Boolean)
-  return `${name} ${parts.join(", ")}`
+  if (cloned?.to)
+    return `Duplicated ${name} as ${ordinal(cloned.to.index)} of ${cloned.to.of}${parts.length ? `, then on the copy: ${parts.join(", ")}` : ""}`
+  return `${cloned ? "In a copy, " : ""}${name} ${parts.join(", ")}`
 }
 function agentText() {
-  const blocks = entries.map(({ change, element }, i) => {
-    const note = notes.get(element)?.replace(/\s+/g, " ").trim()
-    return `${i + 1}. ${formatMoveChange(change).replaceAll("\n", "\n   ")}${note ? `\n   Reviewer's note: ${note}` : ""}`
-  })
+  const blocks = entries.map(({ change }, i) => `${i + 1}. ${formatMoveChange(change).replaceAll("\n", "\n   ")}`)
   const count = `${entries.length} ${entries.length === 1 ? "change" : "changes"}`
   return `${count} made in Move on ${JSON.stringify(document.title)}.\n${MOVE_GUIDE}\n\n${blocks.join("\n\n")}`
 }
-function writeUp() {
-  $(".text").textContent = agentText()
+
+function render(edited: boolean) {
+  control("move").setAttribute("aria-pressed", String(moving))
+  control("undo").disabled = !state.undo
+  control("redo").disabled = !state.redo
+  control("reset").disabled = !entries.length
+  if (!edited) return
+  const count = entries.length
+  $(".count").textContent = count ? `${count} ${count === 1 ? "change" : "changes"}` : "No changes"
+  $(".empty").hidden = count > 0
+  $(".reads").hidden = count === 0
+  $(".summaries").replaceChildren(
+    ...entries.map(({ change }) => {
+      const item = Object.assign(document.createElement("li"), { textContent: summary(change) })
+      if (!v.safeParse(MoveChangeSchema, change).success)
+        item.append(
+          Object.assign(document.createElement("small"), { textContent: "This change does not fit the schema." }),
+        )
+      return item
+    }),
+  )
+  const [intro, ...blocks] = agentText().split("\n\n")
+  const guide = Object.assign(document.createElement("span"), { className: "guide", textContent: intro })
+  $(".text").replaceChildren(guide, `\n\n${blocks.join("\n\n")}`)
   $(".json").textContent = JSON.stringify(
-    entries.map(({ change, element }) => ({ ...change, note: notes.get(element)?.trim() || undefined })),
+    entries.map(({ change }) => change),
     null,
     1,
   )
 }
 
-function render(edited: boolean) {
-  for (const button of shadow.querySelectorAll<HTMLButtonElement>("[data-tool]"))
-    button.setAttribute("aria-pressed", String((button.dataset.tool === "move") === moving))
-  control("undo").disabled = !state.undo
-  control("redo").disabled = !state.redo
-  $(".review b").textContent = entries.length ? String(entries.length) : ""
-  $(".review").setAttribute("aria-expanded", String(isOpen()))
-  $(".coach").hidden = !moving || entries.length > 0 || isOpen()
-  if (!edited) return
-  $(".empty").hidden = $(".reads").hidden = false
-  $(".empty").hidden = entries.length > 0
-  $(".reads").hidden = $("footer").hidden = entries.length === 0
-  list.replaceChildren(
-    ...entries.map(({ change, element }) => {
-      const card = make("li", "card")
-      const head = make("div", "card-head")
-      const title = make("button", "card-title", summary(change))
-      title.type = "button"
-      title.addEventListener("click", () => {
-        if (!moving) setMoving(true)
-        if (!change.removed) tool.select(element)
-      })
-      const what = make("div")
-      what.style.cssText = "flex:1;min-width:0"
-      what.append(title, make("code", "", change.target.selector))
-      const back = make("button", "icon")
-      back.type = "button"
-      back.innerHTML = UNDO
-      back.title = "Put it back"
-      back.setAttribute("aria-label", `Put back ${change.target.label}`)
-      back.addEventListener("click", () => tool.revert(element))
-      head.append(what, back)
-      const note = make("textarea")
-      note.rows = 1
-      note.placeholder = "Add a note for the agent"
-      note.setAttribute("aria-label", "Note for the agent")
-      note.value = notes.get(element) ?? ""
-      note.addEventListener("input", () => {
-        notes.set(element, note.value)
-        writeUp()
-      })
-      const ok = v.safeParse(MoveChangeSchema, change).success
-      card.append(
-        head,
-        make("div", "shots"),
-        note,
-        ...(ok ? [] : [make("code", "", "This change does not fit the schema.")]),
-      )
-      return card
-    }),
-  )
-  writeUp()
-  paint()
-  if (isOpen()) void shoot()
-}
-
-const page = () => {
-  const box = document.body.getBoundingClientRect()
-  return { x: box.left + scrollX, y: box.top + scrollY, w: box.width, h: box.height }
-}
-function crop(from: HTMLCanvasElement, change: MoveChange, which: "before" | "after") {
-  const { scale, x, y } = shots!
-  const { before, after = before } = change.box
-  const pad = 16
-  const left = Math.max(x, Math.min(before.x, after.x) - pad),
-    top = Math.max(y, Math.min(before.y, after.y) - pad)
-  const right = Math.min(x + from.width / scale, Math.max(before.x + before.w, after.x + after.w) + pad)
-  const bottom = Math.min(y + from.height / scale, Math.max(before.y + before.h, after.y + after.h) + pad)
-  const canvas = make("canvas")
-  canvas.width = Math.max(1, Math.round((right - left) * scale))
-  canvas.height = Math.max(1, Math.round((bottom - top) * scale))
-  canvas.style.width = `${right - left}px`
-  const ctx = canvas.getContext("2d")!
-  ctx.drawImage(
-    from,
-    (left - x) * scale,
-    (top - y) * scale,
-    canvas.width,
-    canvas.height,
-    0,
-    0,
-    canvas.width,
-    canvas.height,
-  )
-  const box = which === "before" ? before : change.box.after
-  if (box) {
-    const shown = Math.min(1, 340 / (right - left))
-    ctx.lineWidth = (2 / shown) * scale
-    ctx.strokeStyle = "oklch(0.62 0.18 255)"
-    if (which === "before") ctx.setLineDash([(6 * ctx.lineWidth) / 2, (4 * ctx.lineWidth) / 2])
-    ctx.strokeRect((box.x - left) * scale, (box.y - top) * scale, box.w * scale, box.h * scale)
-  }
-  return { canvas, wide: (right - left) / (bottom - top) > 1.6 }
-}
-function paint() {
-  const fresh = shots?.rev === state.rev
-  entries.forEach(({ change }, i) => {
-    const slot = list.children[i]?.querySelector(".shots")
-    if (!slot) return
-    const figures = (["before", "after"] as const).map((which) => {
-      const figure = make("figure")
-      figure.append(make("figcaption", "", which === "before" ? "Before" : "After"))
-      const picture = fresh ? crop(shots![which], change, which) : null
-      figure.append(picture?.canvas ?? make("div", "wait"))
-      return { figure, wide: picture?.wide ?? true }
-    })
-    slot.toggleAttribute("data-side", !figures[0]!.wide)
-    slot.replaceChildren(...figures.map(({ figure }) => figure))
-  })
-}
-// modern-screenshot reads default styles from elements it adds to a frame of its own. In a sandboxed frame without an
-// origin it cannot read that frame, so it gets a shadow root: no style of the page reaches in.
-function styleProbe() {
-  const probe = make("div")
-  probe.style.cssText = "all:initial;display:block;position:fixed;width:0;height:0;overflow:hidden"
-  const body = probe.attachShadow({ mode: "closed" })
-  shadow.append(probe)
-  const doc = {
-    body,
-    createElement: (name: string) => document.createElement(name),
-    createElementNS: (space: string, name: string) => document.createElementNS(space, name),
-  }
-  return {
-    contentWindow: { document: doc, getComputedStyle: (el: Element, pseudo?: string) => getComputedStyle(el, pseudo) },
-    remove: () => probe.remove(),
-  }
-}
-async function shoot() {
-  if (!entries.length || shots?.rev === state.rev) return
-  const run = ++shooting
-  await new Promise((resolve) => setTimeout(resolve, 350))
-  if (run !== shooting) return
-  const rev = state.rev
-  const { x, y, w, h } = page()
-  const scale = Math.min(devicePixelRatio, 2, Math.sqrt(10e6 / (w * h)))
-  const take = async () => {
-    const context = await createContext(document.body, {
-      scale,
-      style: { margin: "0" },
-      filter: (node) => node !== host,
-    })
-    if (origin === "null") context.sandbox = styleProbe() as unknown as HTMLIFrameElement
-    return domToCanvas(context)
-  }
-  const after = await take()
-  if (run !== shooting || rev !== state.rev) return
-  const cover = make("canvas", "cover")
-  cover.width = after.width
-  cover.height = after.height
-  cover.getContext("2d")!.drawImage(after, 0, 0)
-  cover.style.cssText = `left:${x - scrollX}px;top:${y - scrollY}px;width:${w}px;height:${h}px`
-  $(".layer").before(cover)
-  const before = await tool.published(take).finally(() => cover.remove())
-  shots = { rev, before, after, scale, x, y }
-  paint()
-}
-
-async function copy(button: HTMLElement) {
+async function copy() {
   const text = agentText()
   await navigator.clipboard.writeText(text).catch(() => {
     // A sandboxed frame has no clipboard API. The old command still works there, from a selected field.
-    const field = make("textarea")
+    const field = document.createElement("textarea")
     field.value = text
     shadow.append(field)
     field.select()
@@ -360,27 +343,40 @@ async function copy(button: HTMLElement) {
     field.remove()
     if (!copied) parent.postMessage({ __drop: true, type: "copy", text }, "*")
   })
-  button.textContent = "Copied"
-  setTimeout(() => (button.textContent = "Copy for the agent"), 1600)
+  const [label, done] = shadow.querySelectorAll<HTMLElement>(".stack>span")
+  const copied = (on: boolean) => {
+    label!.hidden = on
+    done!.hidden = !on
+  }
+  copied(true)
+  status.textContent = "Copied for the agent"
+  setTimeout(() => copied(false), 1600)
 }
 
 shadow.addEventListener("click", (event) => {
-  const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tool], [data-do]") : null
-  if (!button || button.closest(".mv")) return
-  if (button.dataset.tool) return setMoving(button.dataset.tool === "move")
+  const button = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null
+  if (!button) return
+  if (button.dataset.engine) return void useEngine(button.dataset.engine as Engine)
+  if (button.classList.contains("head")) {
+    const open = button.getAttribute("aria-expanded") !== "true"
+    button.setAttribute("aria-expanded", String(open))
+    $(".body").hidden = !open
+    return
+  }
   const act = button.dataset.do
-  if (act === "undo") tool.undo()
+  if (act === "move") setMoving(!moving)
+  else if (act === "undo") tool.undo()
   else if (act === "redo") tool.redo()
-  else if (act === "review") setOpen(!isOpen())
   else if (act === "reset") tool.reset()
-  else if (act === "copy") void copy(button)
-})
-addEventListener("keydown", (event) => {
-  const from = event.composedPath()[0]
-  if (from instanceof HTMLElement && /^(input|textarea|select)$/i.test(from.tagName)) return
-  if (event.key.toLowerCase() !== "m" || event.metaKey || event.ctrlKey || event.altKey) return
-  event.preventDefault()
-  setMoving(!moving)
+  else if (act === "stress") toggleStress()
+  else if (act === "copy") void copy()
+  else if (act === "help") showHint(!hintOpen())
 })
 
+// Narrow screens start with the agent panel folded, so the page stays in view.
+if (matchMedia("(max-width: 639px)").matches) {
+  $(".head").setAttribute("aria-expanded", "false")
+  $(".body").hidden = true
+}
+showHint(true)
 setMoving(true)
