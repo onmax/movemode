@@ -82,13 +82,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const NEAR = 160
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches
   const one = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max)
-  const wordsOf = (node: Node): string => {
-    if (node.nodeType === 3) return node.nodeValue ?? ""
-    if (node.nodeType !== 1 || /^(script|style|template)$/i.test(node.nodeName)) return ""
-    const words = Array.from(node.childNodes, wordsOf).join("")
-    return PHRASING.test(node.nodeName) ? words : ` ${words} `
+  const textOf = (el: Element, max = 2000) => {
+    let out = ""
+    const walk = (node: Node) => {
+      if (out.length > max) return
+      if (node.nodeType === 3) {
+        const raw = (node.nodeValue ?? "").replace(/\s+/g, " ")
+        out += raw[0] === " " && (!out || out.at(-1) === " ") ? raw.slice(1) : raw
+      } else if (node.nodeType === 1 && !/^(script|style|template)$/i.test(node.nodeName)) {
+        const block = !PHRASING.test(node.nodeName)
+        if (block && out && out.at(-1) !== " ") out += " "
+        for (const child of node.childNodes) walk(child)
+        if (block && out && out.at(-1) !== " ") out += " "
+      }
+    }
+    walk(el)
+    return out.trim().slice(0, max)
   }
-  const textOf = (el: Element) => one(wordsOf(el), 2000)
   const make = (tag: string, className: string) => Object.assign(doc.createElement(tag), { className })
   const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`
 
@@ -1022,25 +1032,33 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const gliding = [...glides].map((glide) => [glide, glide.currentTime] as const)
     for (const [glide] of gliding) glide.currentTime = GLIDE
     const at = { x: scrollX, y: scrollY }
+    const did = (el: Element, kind: Op["kind"]) => done.some((op) => op.el === el && op.kind === kind)
     const now = new Map(
-      els.map((el) => [
-        el,
-        {
-          place: placeOf(el),
-          box: pageBox(el),
-          text: textOf(el),
-          gone: removed.has(el),
-          dx: shifts.get(el)?.dx ?? 0,
-          dy: shifts.get(el)?.dy ?? 0,
-          aligned: shifts.get(el)?.aligned ?? [],
-          over: shifts.get(el)?.over ?? null,
-        },
-      ]),
+      els.map((el) => {
+        const gone = removed.has(el)
+        const shift = shifts.get(el)
+        return [
+          el,
+          {
+            parent: el.parentElement!,
+            place: did(el, "move") && !gone ? placeOf(el) : null,
+            box: gone ? null : pageBox(el),
+            text: did(el, "text") ? textOf(el) : "",
+            gone,
+            dx: shift?.dx ?? 0,
+            dy: shift?.dy ?? 0,
+            aligned: shift?.aligned ?? [],
+            over: shift?.over ?? null,
+          },
+        ] as const
+      }),
     )
     for (const op of done.toReversed()) op.undo()
+    const labels = new Map<Element, string>()
+    const label = (el: Element) => labels.get(el) ?? labels.set(el, one(env.labelOf(el), 200)).get(el)!
     const names = new Map<Element, MoveRef>()
     const ref = (el: Element) =>
-      names.get(el) ?? names.set(el, { selector: one(env.pathOf(el), 2000), label: one(env.labelOf(el), 200) }).get(el)!
+      names.get(el) ?? names.set(el, { selector: one(env.pathOf(el), 2000), label: label(el) }).get(el)!
     const where = (place: ReturnType<typeof placeOf>): MovePlace => ({
       parent: ref(place.parent),
       index: place.index,
@@ -1050,15 +1068,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       layout: place.layout,
     })
     const entries = els.flatMap((el): MoveEntry[] => {
-      const was = { place: placeOf(el), box: pageBox(el), text: textOf(el) }
       const is = now.get(el)!
-      const did = (kind: Op["kind"]) => done.some((op) => op.el === el && op.kind === kind)
+      const wasPlace = is.place ? placeOf(el) : null
+      const retexted = did(el, "text")
+      const wasText = textOf(el, retexted ? 2000 : 200)
       const moved =
-        did("move") &&
-        !is.gone &&
-        (was.place.parent !== is.place.parent ||
-          was.place.before !== is.place.before ||
-          was.place.after !== is.place.after)
+        !!wasPlace &&
+        (wasPlace.parent !== is.place!.parent ||
+          wasPlace.before !== is.place!.before ||
+          wasPlace.after !== is.place!.after)
       const classes =
         typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 8) : []
       const attrs = HINTS.flatMap((name): [string, string][] => {
@@ -1072,14 +1090,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           ...(el.id ? { id: one(el.id, 120) } : {}),
           ...(classes.length ? { classes: classes.map((name) => name.slice(0, 64)) } : {}),
           ...(attrs.length ? { attrs } : {}),
-          ...(was.text ? { text: was.text.slice(0, 200) } : {}),
+          ...(wasText ? { text: wasText.slice(0, 200) } : {}),
         },
         ...(moved
           ? {
               move: {
-                from: where(was.place),
-                to: where(is.place),
-                order: is.place.kids.slice(0, 12).map((kid) => ref(kid).label),
+                from: where(wasPlace),
+                to: where(is.place!),
+                order: is.place!.kids.slice(0, 12).map(label),
               },
             }
           : {}),
@@ -1094,7 +1112,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
                         edge,
                         toEdge,
                         to: ref(to),
-                        ...(to === is.place.parent ? { holder: true as const } : {}),
+                        ...(to === is.parent ? { holder: true as const } : {}),
                       })),
                     }
                   : {}),
@@ -1102,9 +1120,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
               },
             }
           : {}),
-        ...(was.text !== is.text && did("text") ? { text: { from: was.text, to: is.text } } : {}),
+        ...(wasText !== is.text && retexted ? { text: { from: wasText, to: is.text } } : {}),
         ...(is.gone ? { removed: true as const } : {}),
-        box: { before: was.box, ...(is.gone ? {} : { after: is.box }) },
+        box: { before: pageBox(el), ...(is.gone ? {} : { after: is.box! }) },
         viewport: { w: innerWidth, h: innerHeight },
       }
       return change.move || change.shift || change.text || change.removed ? [{ change, element: el }] : []
