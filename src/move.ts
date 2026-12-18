@@ -318,18 +318,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     reach: number,
     picked?: Element | null,
   ) {
-    const pool = new Map<Element, boolean>()
+    const sx = scrollX,
+      sy = scrollY
+    const pool = new Map<Element, [boolean, DOMRect]>()
     const add = (node: Element, deep: number, home: boolean) => {
-      if (
-        pool.size >= 200 ||
-        peers.includes(node) ||
-        node === el ||
-        pool.has(node) ||
-        !env.isPage(node) ||
-        !shown(node)
-      )
-        return
-      pool.set(node, home)
+      if (pool.size >= 200 || dragPeers.has(node) || node === el || pool.has(node) || !env.isPage(node)) return
+      const r = visibleBox(node)
+      if (!r) return
+      pool.set(node, [home, r])
       if (deep) for (const kid of node.children) add(kid, deep - 1, home)
     }
     for (
@@ -345,42 +341,50 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         node = node.parentElement, up++
       )
         add(node, 1, false)
-    const lines = (low: number, size: number, names: [MoveEdge, MoveEdge, MoveEdge]) =>
-      [
-        [names[0], low],
-        [names[1], low + size / 2],
-        [names[2], low + size],
-      ] as const
     type Lead = Guide & { by: number; apart: number }
     const best: { x: Lead | null; y: Lead | null } = { x: null, y: null }
     const holder = el.parentElement === doc.body ? null : el.parentElement
-    for (const [to, home] of pool) {
-      const r = to.getBoundingClientRect()
-      const other = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }
-      const apart = Math.hypot(
-        Math.max(other.x - box.x - box.w, 0, box.x - other.x - other.w),
-        Math.max(other.y - box.y - box.h, 0, box.y - other.y - other.h),
-      )
-      if (!home && apart > NEAR) continue
+    const lines = (a: number, b: number) => [a, (a + b) / 2, b]
+    const bx = box.x - sx,
+      by0 = box.y - sy,
+      bx2 = bx + box.w,
+      by2 = by0 + box.h
+    for (const [to, [home, r]] of pool) {
+      const gx = Math.max(r.left - bx2, 0, bx - r.right),
+        gy = Math.max(r.top - by2, 0, by0 - r.bottom),
+        apart = Math.hypot(gx, gy),
+        limit = to === holder ? HOLD : reach
+      if ((!home && apart > NEAR) || (gx > limit && gy > limit)) continue
       for (const axis of ["x", "y"] as const) {
         const across = axis === "x"
-        const names: [MoveEdge, MoveEdge, MoveEdge] = across ? ["left", "center", "right"] : ["top", "middle", "bottom"]
-        const mine = across ? lines(box.x, box.w, names) : lines(box.y, box.h, names)
-        const theirs = across ? lines(other.x, other.w, names) : lines(other.y, other.h, names)
-        for (const [edge, own] of mine)
-          for (const [toEdge, at] of theirs) {
-            if ((edge === names[1]) !== (toEdge === names[1])) continue
-            const by = at - own
-            const lead = best[axis]
+        if ((across ? gx : gy) > limit) continue
+        const names: readonly [MoveEdge, MoveEdge, MoveEdge] = across
+          ? ["left", "center", "right"]
+          : ["top", "middle", "bottom"]
+        const mine = across ? lines(bx, bx2) : lines(by0, by2)
+        const theirs = across ? lines(r.left, r.right) : lines(r.top, r.bottom)
+        for (let i = 0; i < 3; i++) {
+          for (let j = 0; j < 3; j++) {
+            if ((i === 1) !== (j === 1)) continue
+            const at = theirs[j]!,
+              by = at - mine[i]!,
+              lead = best[axis]
             const closer = !lead || Math.abs(by) < Math.abs(lead.by) - 0.5
             const nearer = !!lead && Math.abs(Math.abs(by) - Math.abs(lead.by)) <= 0.5 && apart < lead.apart
-            if (Math.abs(by) > (to === holder ? HOLD : reach) || !(closer || nearer)) continue
-            const from = across ? Math.min(box.y, other.y) : Math.min(box.x, other.x)
-            const till = across
-              ? Math.max(box.y + box.h, other.y + other.h)
-              : Math.max(box.x + box.w, other.x + other.w)
-            best[axis] = { edge, toEdge, to, at, from, till, by, apart }
+            if (Math.abs(by) > limit || !(closer || nearer)) continue
+            const s1 = across ? sy : sx
+            best[axis] = {
+              edge: names[i]!,
+              toEdge: names[j]!,
+              to,
+              at: at + (across ? sx : sy),
+              from: (across ? Math.min(by0, r.top) : Math.min(bx, r.left)) + s1,
+              till: (across ? Math.max(by2, r.bottom) : Math.max(bx2, r.right)) + s1,
+              by,
+              apart,
+            }
           }
+        }
       }
     }
     return best
@@ -670,6 +674,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
+  let dragPeers = new Set<Element>()
+
   function lift(el: Element) {
     const style = styleOf(el)
     const kept = ["translate", "transition", "pointer-events", "z-index", "position", "opacity", "will-change"].map(
@@ -705,6 +711,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (el !== selected) peers = []
     selected = el
     hovered = null
+    dragPeers = new Set(peers)
     surface.dataset.drag = ""
     drag = {
       ...lift(el),
@@ -804,6 +811,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
     }
     drag = null
+    dragPeers.clear()
     delete surface.dataset.drag
     restore()
     for (const other of others) other.restore()
