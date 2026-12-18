@@ -1,4 +1,5 @@
 import type { MoveChange, MoveEdge, MovePlace, MoveRef } from "./change.ts"
+import type { MoveEngine } from "./engine.ts"
 
 export type MoveState = { rev: number; undo: boolean; redo: boolean; selected: string | null }
 export type MoveEntry = { change: MoveChange; element: Element }
@@ -21,6 +22,8 @@ export type MoveEnv = MoveEvents & {
   labelOf: (element: Element) => string
   /** False for your own interface, so that it can't be selected. */
   isPage: (element: Element) => boolean
+  /** Snapping and the marquee run their geometry here, such as the Rust engine from `movemode/engine`. Same results. */
+  engine?: MoveEngine
 }
 export type MoveTool = {
   start: () => void
@@ -36,6 +39,8 @@ export type MoveTool = {
   changes: () => MoveEntry[]
   /** Show the page as it was published while `read` runs, for a screenshot. */
   published: <T>(read: () => Promise<T>) => Promise<T>
+  /** Run snapping and the marquee through this engine from now on, or in plain JavaScript with `null`. */
+  useEngine: (engine: MoveEngine | null) => void
 }
 
 // oxlint-disable unicorn/consistent-function-scoping
@@ -121,7 +126,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let hovered: Element | null = null
   let selected: Element | null = null
   let peers: Element[] = []
-  let marquee: { box: DOMRect; hits: Element[]; candidates: { el: Element; rect: DOMRect }[] } | null = null
+  let marquee: {
+    box: DOMRect
+    hits: Element[]
+    candidates: { el: Element; rect: DOMRect }[]
+    packed?: { rects: Float64Array; out: Uint32Array }
+  } | null = null
+  let engine = env.engine ?? null
   let batch: symbol | undefined
   let press: { x: number; y: number; el: Element | null; under: Element | null; mouse: boolean } | null = null
   let drag: {
@@ -352,26 +363,56 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         node = node.parentElement, up++
       )
         add(node, 1, false)
-    type Lead = Guide & { by: number; apart: number }
-    const best: { x: Lead | null; y: Lead | null } = { x: null, y: null }
+    // In viewport pixels, with the edges as 0, 1, 2 for start, center, end: what the engine reports too.
+    type Lead = { to: Element; i: number; j: number; at: number; from: number; till: number; by: number }
+    const guide = (axis: "x" | "y", lead: Lead | null): (Guide & { by: number }) | null => {
+      if (!lead) return null
+      const across = axis === "x"
+      const names: readonly MoveEdge[] = across ? ["left", "center", "right"] : ["top", "middle", "bottom"]
+      const s1 = across ? sy : sx
+      const { to, i, j, at, from, till, by } = lead
+      return {
+        edge: names[i]!,
+        toEdge: names[j]!,
+        to,
+        at: at + (across ? sx : sy),
+        from: from + s1,
+        till: till + s1,
+        by,
+      }
+    }
     const holder = el.parentElement === doc.body ? null : el.parentElement
     const lines = (a: number, b: number) => [a, (a + b) / 2, b]
     const bx = box.x - sx,
       by0 = box.y - sy,
       bx2 = bx + box.w,
       by2 = by0 + box.h
+    if (engine) {
+      const tos = [...pool.keys()]
+      const rects = new Float64Array(tos.length * 5)
+      for (const [k, to] of tos.entries()) {
+        const [home, r] = pool.get(to)!
+        rects.set([r.left, r.top, r.right, r.bottom, +home | (to === holder ? 2 : 0)], k * 5)
+      }
+      const out = new Float64Array(14)
+      const found = engine.snap(rects, tos.length, bx, by0, bx2, by2, reach, HOLD, NEAR, out)
+      const read = (n: number) => {
+        const [to, i, j, at, from, till, by] = out.subarray(n * 7)
+        return found & (1 << n) ? { to: tos[to!]!, i: i!, j: j!, at: at!, from: from!, till: till!, by: by! } : null
+      }
+      return { x: guide("x", read(0)), y: guide("y", read(1)) }
+    }
+    const best: { x: (Lead & { apart: number }) | null; y: (Lead & { apart: number }) | null } = { x: null, y: null }
     for (const [to, [home, r]] of pool) {
+      // Squared distances, as the engine compares them: no square root to round differently.
       const gx = Math.max(r.left - bx2, 0, bx - r.right),
         gy = Math.max(r.top - by2, 0, by0 - r.bottom),
-        apart = Math.hypot(gx, gy),
+        apart = gx * gx + gy * gy,
         limit = to === holder ? HOLD : reach
-      if ((!home && apart > NEAR) || (gx > limit && gy > limit)) continue
+      if ((!home && apart > NEAR * NEAR) || (gx > limit && gy > limit)) continue
       for (const axis of ["x", "y"] as const) {
         const across = axis === "x"
         if ((across ? gx : gy) > limit) continue
-        const names: readonly [MoveEdge, MoveEdge, MoveEdge] = across
-          ? ["left", "center", "right"]
-          : ["top", "middle", "bottom"]
         const mine = across ? lines(bx, bx2) : lines(by0, by2)
         const theirs = across ? lines(r.left, r.right) : lines(r.top, r.bottom)
         for (let i = 0; i < 3; i++) {
@@ -383,14 +424,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             const closer = !lead || Math.abs(by) < Math.abs(lead.by) - 0.5
             const nearer = !!lead && Math.abs(Math.abs(by) - Math.abs(lead.by)) <= 0.5 && apart < lead.apart
             if (Math.abs(by) > limit || !(closer || nearer)) continue
-            const s1 = across ? sy : sx
             best[axis] = {
-              edge: names[i]!,
-              toEdge: names[j]!,
               to,
-              at: at + (across ? sx : sy),
-              from: (across ? Math.min(by0, r.top) : Math.min(bx, r.left)) + s1,
-              till: (across ? Math.max(by2, r.bottom) : Math.max(bx2, r.right)) + s1,
+              i,
+              j,
+              at,
+              from: across ? Math.min(by0, r.top) : Math.min(bx, r.left),
+              till: across ? Math.max(by2, r.bottom) : Math.max(bx2, r.right),
               by,
               apart,
             }
@@ -398,7 +438,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         }
       }
     }
-    return best
+    return { x: guide("x", best.x), y: guide("y", best.y) }
   }
 
   function put(el: Element, parent: Node, next: Node | null) {
@@ -1211,17 +1251,34 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
     }
     const hits: Element[] = []
-    for (const { el, rect } of candidates) {
-      if (
-        rect.left >= box.left &&
-        rect.top >= box.top &&
-        rect.right <= box.right &&
-        rect.bottom <= box.bottom &&
-        !hits.at(-1)?.contains(el)
-      )
-        hits.push(el)
-    }
-    marquee = { box, candidates, hits }
+    let packed = marquee?.packed
+    if (engine && candidates.length <= engine.capacity) {
+      if (!packed) {
+        // The fifth number is the index just past the candidate's last descendant among the candidates.
+        const rects = new Float64Array(candidates.length * 5)
+        const open: number[] = []
+        for (const [i, { el, rect }] of candidates.entries()) {
+          while (open.length && !candidates[open.at(-1)!]!.el.contains(el)) rects[open.pop()! * 5 + 4] = i
+          open.push(i)
+          rects.set([rect.left, rect.top, rect.right, rect.bottom, candidates.length], i * 5)
+        }
+        packed = { rects, out: new Uint32Array(candidates.length) }
+      }
+      const { rects, out } = packed
+      const found = engine.enclosed(rects, candidates.length, box.left, box.top, box.right, box.bottom, out)
+      for (const i of out.subarray(0, found)) hits.push(candidates[i]!.el)
+    } else
+      for (const { el, rect } of candidates) {
+        if (
+          rect.left >= box.left &&
+          rect.top >= box.top &&
+          rect.right <= box.right &&
+          rect.bottom <= box.bottom &&
+          !hits.at(-1)?.contains(el)
+        )
+          hits.push(el)
+      }
+    marquee = { box, candidates, hits, packed }
     redraw()
   }
   surface.addEventListener("pointerdown", (e) => {
@@ -1607,7 +1664,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
-  return { start, stop, undo, redo, reset, revert, select, changes, published }
+  function useEngine(next: MoveEngine | null) {
+    engine = next
+  }
+
+  return { start, stop, undo, redo, reset, revert, select, changes, published, useEngine }
 }
 
 /** Reads --hi, --hi-fill, --sf and, if set, --guide and the --mv-* properties from the shadow root that holds the layer. */

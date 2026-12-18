@@ -1,6 +1,7 @@
 // What the browser tests share: the page, points on it, and the tool carried into a sandboxed frame.
 import { chromium } from "playwright"
 import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
+import { createEngine, ENGINE_WASM } from "movemode/engine"
 
 // A row of three 100 × 60 boxes 10px apart, a column of two paragraphs under it, and one absolutely placed label.
 export const PAGE = `<!doctype html><html><head><style>
@@ -18,8 +19,13 @@ export const C = { x: 280, y: 40 }
 export const P1 = { x: 160, y: 105 }
 export const ABS = { x: 425, y: 210 }
 
+// `MOVE_ENGINE=wasm` runs every test with the Rust engine. The frame loads it either way, as `window.engine`.
+export const ENGINE = process.env.MOVE_ENGINE === "wasm" ? "wasm" : "js"
+
 // The built functions as a host would carry them into a frame it can only send text to.
 const TOOL = `<script>
+(async () => {
+window.engine = await (${createEngine.toString()})("${ENGINE_WASM}");
 const targets = (${createTargets.toString()})();
 const host = document.createElement("my-review");
 host.attachShadow({ mode: "open" }).innerHTML = "<style>${MOVE_CSS}</style><div class='layer'></div>";
@@ -30,8 +36,10 @@ window.tool = (${createMoveTool.toString()})({
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
   onChange: () => window.onMoveChange?.(),
+  engine: ${ENGINE === "wasm" ? "window.engine" : "undefined"},
 });
 tool.start();
+})().catch((error) => { window.failed = String(error) });
 </script>`
 
 export async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
@@ -49,7 +57,9 @@ export async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
     const page = await context.newPage()
     await page.goto("https://host.test/")
     const frame = page.frames()[1]
-    await frame.waitForFunction(() => window.tool)
+    await frame.waitForFunction(() => window.tool || window.failed)
+    const failed = await frame.evaluate(() => window.failed)
+    if (failed) throw new Error(`The tool did not start in the frame: ${failed}`)
     const drag = async (from, to, modifier) => {
       if (modifier) await page.keyboard.down(modifier)
       await page.mouse.move(from.x, from.y)

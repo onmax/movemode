@@ -55,6 +55,7 @@
     "lint": "oxlint --deny-warnings && oxfmt --check",
     "prepack": "pnpm build",
     "test": "pnpm build && vitest run",
+    "test:wasm": "pnpm build && MOVE_ENGINE=wasm vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
