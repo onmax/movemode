@@ -799,26 +799,26 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!press) return
     const box = new DOMRect(Math.min(x, press.x), Math.min(y, press.y), Math.abs(x - press.x), Math.abs(y - press.y))
     // Snapshot once per gesture. Document order lets a fully enclosed group claim its descendants.
-    const candidates =
-      marquee?.candidates ??
-      Array.from(doc.body.querySelectorAll("*")).flatMap((el) => {
-        if (
-          !env.isPage(el) ||
-          inlineText(el) ||
-          !el.checkVisibility({ visibilityProperty: true }) ||
-          (el.closest("svg") && el.tagName !== "svg")
-        )
-          return []
+    let candidates = marquee?.candidates
+    if (!candidates) {
+      candidates = []
+      for (const el of doc.body.querySelectorAll("*")) {
         const rect = el.getBoundingClientRect()
-        return rect.width &&
-          rect.height &&
-          rect.right > 0 &&
+        if (
+          rect.top < innerHeight &&
           rect.bottom > 0 &&
           rect.left < innerWidth &&
-          rect.top < innerHeight
-          ? [{ el, rect }]
-          : []
-      })
+          rect.right > 0 &&
+          rect.width &&
+          rect.height &&
+          env.isPage(el) &&
+          !inlineText(el) &&
+          el.checkVisibility({ visibilityProperty: true }) &&
+          !(el.closest("svg") && el.tagName !== "svg")
+        )
+          candidates.push({ el, rect })
+      }
+    }
     const hits: Element[] = []
     for (const { el, rect } of candidates) {
       if (
