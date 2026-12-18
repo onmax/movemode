@@ -19,6 +19,7 @@ function mount() {
     pathOf: (element) => targets.pathOf(element),
     labelOf: targets.labelOf,
     isPage: (element) => element !== host,
+    engine: window.movemodeEngine,
   })
   return { tool, host }
 }
