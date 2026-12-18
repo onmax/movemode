@@ -271,6 +271,42 @@ test("clicks and keys inside the panel do not reach the page or change the selec
   })
 })
 
+test("the panel shows lengths to one decimal and a clear color as transparent, and the record keeps the exact value", async () => {
+  const html = PAGE.replace('<p id="p1">', '<p id="p1" style="width:139.875px;height:30.015625px">')
+  await withFrame(async ({ page, read, changes }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.press("s")
+    await read(() => window.tool.select(document.querySelector("#p1")))
+    assert.equal(await field(page, "Width").inputValue(), "139.9px")
+    assert.equal(await field(page, "Height").inputValue(), "30px")
+    await field(page, "Height").fill("40")
+    await page.keyboard.press("Enter")
+    assert.deepEqual((await changes())[0].style, [{ prop: "height", from: "30.02px", to: "40px" }])
+    await read(() => window.tool.select(document.querySelector("#col")))
+    assert.equal(await field(page, "Background color").inputValue(), "transparent")
+    assert.equal(await field(page, "Background color picker").getAttribute("data-clear"), "")
+  }, html)
+})
+
+test("pointer moves over other elements read none of the selected element's styles again", async () => {
+  await styling(async ({ page, read }) => {
+    await page.mouse.move(A.x, A.y)
+    await read(() => {
+      const native = window.getComputedStyle
+      window.reads = 0
+      window.getComputedStyle = (el, pseudo) => {
+        if (document.querySelector("#col").contains(el)) window.reads++
+        return native(el, pseudo)
+      }
+    })
+    for (const x of [170, 280, 60, 170, 280]) {
+      await page.mouse.move(x, 40)
+      await read(() => new Promise((done) => requestAnimationFrame(() => done())))
+    }
+    assert.equal(await read(() => window.reads), 0)
+  })
+})
+
 test("every control in the panel has an accessible name", async () => {
   await styling(async ({ read }) => {
     await read(() => window.tool.select(document.querySelector("#row")))

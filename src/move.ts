@@ -731,8 +731,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const top = r.top - h - 8 > 4 ? r.top - h - 8 : r.bottom + 8
       strip.style.cssText = `left:${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - h - 4, top))}px`
     }
+    // The strip is placed in the next frame, with the outline, after the page's layout is read.
     const edited = () => {
-      place()
       pressed()
       redraw()
     }
@@ -1025,6 +1025,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let ink: OffscreenCanvasRenderingContext2D | null = null
   // Any CSS color as #rrggbb, or #rrggbbaa when it is see-through.
   const hex = (color: string) => {
+    // Most computed colors are opaque rgb(), which needs no drawing; a canvas reads every other one the same way.
+    if (color === "rgba(0, 0, 0, 0)") return "#00000000"
+    const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+    if (rgb)
+      return `#${rgb
+        .slice(1)
+        .map((n) => (+n).toString(16).padStart(2, "0"))
+        .join("")}`
     ink ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!
     ink.clearRect(0, 0, 1, 1)
     ink.fillStyle = color
@@ -1032,18 +1040,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const [r = 0, g = 0, b = 0, a = 0] = ink.getImageData(0, 0, 1, 1).data
     return `#${(a < 255 ? [r, g, b, a] : [r, g, b]).map((n) => n.toString(16).padStart(2, "0")).join("")}`
   }
-  const tidy = (value: string) => value.replace(/-?\d*\.\d+/g, (n) => String(Math.round(+n * 100) / 100))
-  /** A computed value as the panel and the record show it: colors in hex, numbers to two decimals. */
-  const shownAs = (prop: string, value: string) => (prop.endsWith("color") ? hex(value) : tidy(value))
-  function readStyle(el: Element, prop: string): string | null {
-    const style = getComputedStyle(el)
+  const tidy = (value: string, scale: number) =>
+    value.replace(/-?\d*\.\d+/g, (n) => String(Math.round(+n * scale) / scale))
+  /** A computed value as the record gives it: colors in hex, numbers to two decimals. */
+  const shownAs = (prop: string, value: string) => (prop.endsWith("color") ? hex(value) : tidy(value, 100))
+  function readStyle(style: CSSStyleDeclaration, prop: string): string | null {
     const values = longhands(prop).map((long) => style.getPropertyValue(long))
     if (values.some((value) => value !== values[0])) return null
     const value = values[0]!
     if (prop === "opacity") return String(Math.round(+value * 100))
     if (prop === "text-align" && /^(start|end)$/.test(value))
       return (value === "start") === (style.direction === "rtl") ? "right" : "left"
-    return shownAs(prop, value)
+    // The panel is shorter than the record: numbers to one decimal, and a color nothing shows through is transparent.
+    if (!prop.endsWith("color")) return tidy(value, 10)
+    const color = hex(value)
+    return color.endsWith("00") && color.length === 9 ? "transparent" : color
   }
 
   // One gesture on a field (focus to Enter or blur, one color-picker session) is one undo step for every element it
@@ -1055,6 +1066,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (gesture && gesture.prop !== prop) endGesture(true)
     gesture ??= { prop, els, before: els.map((el) => el.getAttribute("style")) }
     for (const el of gesture.els) styleOf(el).setProperty(prop, value)
+    panelFor = barFor = null
     redraw()
   }
   function endGesture(keep: boolean) {
@@ -1165,8 +1177,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       : text
   }
   const fillInput = (input: HTMLInputElement, value: string | null) => {
-    input.value = input.dataset.shown = value ?? ""
-    input.placeholder = value === null ? "Mixed" : ""
+    const text = value ?? "",
+      hint = value === null ? "Mixed" : ""
+    if (input.value !== text || input.dataset.shown !== text) input.value = input.dataset.shown = text
+    if (input.placeholder !== hint) input.placeholder = hint
   }
   function enter(input: HTMLInputElement, field: Field, prop: string) {
     const text = input.value.trim(),
@@ -1175,6 +1189,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const value = valueFor(field, text, last)
     if (value && CSS.supports(prop, value)) return apply(prop, value)
     endGesture(false)
+    panelFor = null
     fillPanel()
   }
   function nudge(input: HTMLInputElement, field: Field, prop: string, e: KeyboardEvent) {
@@ -1209,8 +1224,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     input.addEventListener("blur", () => enter(input, field, prop))
     return input
   }
-  const common = (els: Element[], prop: string) => {
-    const values = els.map((el) => readStyle(el, prop))
+  const common = (styles: CSSStyleDeclaration[], prop: string) => {
+    const values = styles.map((style) => readStyle(style, prop))
     return values.every((value) => value === values[0]) ? (values[0] ?? null) : null
   }
   /** The choices a field offers, with the current value first when it is none of them. */
@@ -1222,7 +1237,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return value === null || options.includes(value) ? options : [value, ...options]
   }
   const expanded = new Set<string>()
-  type Control = { row: HTMLElement; when?: (el: Element) => boolean; fill: (els: Element[]) => void }
+  // A control reads every value it shows first and returns what writes them, so that the panel reads the page's
+  // styles once and lays itself out once.
+  type Control = {
+    row: HTMLElement
+    when?: (el: Element) => boolean
+    read: (styles: CSSStyleDeclaration[], els: Element[]) => () => void
+  }
   const controls: Control[] = []
   const sections: HTMLElement[] = []
   for (const [title, fields] of Object.entries(FIELDS)) {
@@ -1236,11 +1257,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const row = grid.appendChild(tag("div", "mv-field"))
       if (field.wide) row.dataset.wide = ""
       row.append(Object.assign(tag("span", "mv-label", { "aria-hidden": "true" }), { textContent: field.label }))
-      const control: Control = { row, when: field.when, fill: () => {} }
+      const control: Control = { row, when: field.when, read: () => () => {} }
       controls.push(control)
       if (kind === "num") {
         const input = row.appendChild(textInput(field, prop, name))
-        control.fill = (els) => fillInput(input, common(els, prop))
+        control.read = (styles) => {
+          const value = common(styles, prop)
+          return () => fillInput(input, value)
+        }
       } else if (kind === "color") {
         const pair = row.appendChild(tag("div", "mv-pair"))
         const swatch = tag("input", "mv-swatch", { type: "color", "aria-label": `${name} picker` })
@@ -1249,11 +1273,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         swatch.addEventListener("input", () => preview(prop, swatch.value))
         for (const type of ["change", "blur"])
           swatch.addEventListener(type, () => gesture?.prop === prop && endGesture(true))
-        control.fill = (els) => {
-          const value = common(els, prop)
-          fillInput(input, value)
-          swatch.value = value?.slice(0, 7) ?? "#000000"
-          swatch.toggleAttribute("data-clear", !value || /^#.{6}00$/.test(value))
+        control.read = (styles) => {
+          const value = common(styles, prop)
+          return () => {
+            fillInput(input, value)
+            const color = value?.startsWith("#") ? value.slice(0, 7) : "#000000"
+            if (swatch.value !== color) swatch.value = color
+            const clear = !value || value === "transparent"
+            if (swatch.hasAttribute("data-clear") !== clear) swatch.toggleAttribute("data-clear", clear)
+          }
         }
       } else if (kind === "seg" || kind === "pick") {
         const box =
@@ -1267,27 +1295,38 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             const button = e.target instanceof Element ? e.target.closest("button") : null
             if (button?.getAttribute("aria-pressed") === "false") apply(prop, button.value)
           })
-        control.fill = (els) => {
-          const value = common(els, prop)
+        control.read = (styles, els) => {
+          const value = common(styles, prop)
           const options = choices(field, els, value)
-          if (box.dataset.options !== options.join()) {
-            box.dataset.options = options.join()
-            box.replaceChildren(
-              ...(kind === "pick"
-                ? [Object.assign(tag("option", "", { disabled: "", hidden: "" }), { value: "", textContent: "Mixed" })]
-                : []),
-              ...options.map((option) =>
-                Object.assign(tag(kind === "seg" ? "button" : "option"), {
-                  type: "button",
-                  value: option,
-                  textContent: option,
-                }),
-              ),
-            )
+          return () => {
+            if (box.dataset.options !== options.join()) {
+              box.dataset.options = options.join()
+              box.replaceChildren(
+                ...(kind === "pick"
+                  ? [
+                      Object.assign(tag("option", "", { disabled: "", hidden: "" }), {
+                        value: "",
+                        textContent: "Mixed",
+                      }),
+                    ]
+                  : []),
+                ...options.map((option) =>
+                  Object.assign(tag(kind === "seg" ? "button" : "option"), {
+                    type: "button",
+                    value: option,
+                    textContent: option,
+                  }),
+                ),
+              )
+            }
+            if (box instanceof HTMLSelectElement) {
+              if (box.value !== (value ?? "")) box.value = value ?? ""
+            } else
+              for (const button of box.children) {
+                const on = String(button.textContent === value)
+                if (button.getAttribute("aria-pressed") !== on) button.setAttribute("aria-pressed", on)
+              }
           }
-          if (box instanceof HTMLSelectElement) box.value = value ?? ""
-          else
-            for (const button of box.children) button.setAttribute("aria-pressed", String(button.textContent === value))
         }
       } else {
         const pair = row.appendChild(tag("div", "mv-pair"))
@@ -1309,33 +1348,59 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           fillPanel()
         })
         pair.append(linked, ...sides, toggle)
-        control.fill = (els) => {
+        control.read = (styles) => {
           const open = expanded.has(prop)
-          toggle.setAttribute("aria-pressed", String(open))
-          linked.hidden = open
-          fillInput(linked, common(els, prop))
-          sides.forEach((input, i) => {
-            input.hidden = !open
-            fillInput(input, common(els, longhands(prop)[i]!))
-          })
+          const all = common(styles, prop)
+          const each = longhands(prop).map((long) => common(styles, long))
+          return () => {
+            toggle.setAttribute("aria-pressed", String(open))
+            linked.hidden = open
+            fillInput(linked, all)
+            sides.forEach((input, i) => {
+              input.hidden = !open
+              fillInput(input, each[i]!)
+            })
+          }
         }
       }
     }
   }
 
+  // What the panel shows: it reads the page again only when the selection, the page or the open sides change.
+  let panelFor: { els: Element[]; rev: number; open: string } | null = null
   function fillPanel() {
     if (!panelOn) return
-    styleButton.setAttribute("aria-expanded", String(panelOpen))
-    panel.hidden = !active || !panelOpen
-    if (panel.hidden) return
-    const els = targets()
-    panelHint.hidden = els.length > 0
-    panelName.textContent = !selected ? "" : peers.length ? `${els.length} elements` : nameOf(selected)
-    for (const { row, when, fill } of controls) {
-      row.hidden = !els.length || (!!when && !els.every(when))
-      if (!row.hidden) fill(els)
+    if (styleButton.getAttribute("aria-expanded") !== String(panelOpen))
+      styleButton.setAttribute("aria-expanded", String(panelOpen))
+    if (panel.hidden !== (!active || !panelOpen)) panel.hidden = !panel.hidden
+    if (panel.hidden) return void (panelFor = null)
+    const els = targets(),
+      open = [...expanded].join()
+    if (
+      panelFor?.rev === rev &&
+      panelFor.open === open &&
+      panelFor.els.length === els.length &&
+      panelFor.els.every((el, i) => el === els[i])
+    )
+      return
+    panelFor = { els, rev, open }
+    const styles = els.map((el) => getComputedStyle(el))
+    const fits = new Map<(el: Element) => boolean, boolean>()
+    const writes = controls.map(({ when, read }) => {
+      if (when && !fits.has(when)) fits.set(when, els.every(when))
+      return els.length && (!when || fits.get(when)) ? read(styles, els) : null
+    })
+    const show = (el: HTMLElement, on: boolean) => {
+      if (el.hidden === on) el.hidden = !on
     }
-    for (const section of sections) section.hidden = !section.querySelector(".mv-field:not([hidden])")
+    show(panelHint, !els.length)
+    const name = !selected ? "" : peers.length ? `${els.length} elements` : nameOf(selected)
+    if (panelName.textContent !== name) panelName.textContent = name
+    for (const [i, { row }] of controls.entries()) {
+      show(row, !!writes[i])
+      writes[i]?.()
+    }
+    for (const section of sections) show(section, !!section.querySelector(".mv-field:not([hidden])"))
     placePanel()
   }
   function placePanel() {
@@ -1354,10 +1419,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     fillPanel()
     redraw()
   }
-  /** Where the bar goes so that the panel doesn't cover it. */
-  function besidePanel(x: number, y: number, w: number, h: number): [number, number] {
-    if (panel.hidden || !panel.isConnected) return [x, y]
-    const p = panel.getBoundingClientRect()
+  /** Where the bar goes so that the panel, at `p`, doesn't cover it. */
+  function besidePanel(p: DOMRect | null, x: number, y: number, w: number, h: number): [number, number] {
+    if (!p) return [x, y]
     if (x >= p.right || x + w <= p.left || y >= p.bottom || y + h <= p.top) return [x, y]
     if (p.width >= innerWidth - 8) return [x, Math.max(4, p.top - h - 8)]
     return [p.left - w - 8 >= 4 ? p.left - w - 8 : Math.min(innerWidth - w - 4, p.right + 8), y]
@@ -1410,7 +1474,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   const barName = bar.querySelector(".mv-name")!
   const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
-  let barTrail = ""
+  // What the bar last showed, so that it is written again only when that changes.
+  let barShown: typeof barFor = null
   const sizes = new Map<string, [number, number]>()
   const isFlow = (el: Element) => env.isPage(el) && shown(el) && !outOfFlow(el)
   const nextFlow = (n: Element | null) => {
@@ -1482,8 +1547,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     for (const el of peers) outline(el, "mv-sel")
     if (editing) {
-      editing.place()
       outline(editing.el, "mv-editing")
+      editing.place()
       return flush()
     }
     if (drag) {
@@ -1522,28 +1587,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       drawTag(String(peers.length + 1), r.left, r.top - 22)
       return flush()
     }
-    const parent = selected.parentElement
-    const first = nextFlow(parent?.firstElementChild ?? null)
-    const second = first && nextFlow(first.nextElementSibling)
-    const across = !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4
-    const inFlow = !!second && (selected === first || selected === second || isFlow(selected))
-    const path: Element[] = []
-    for (let up = parent; path.length < 3 && movable(up); up = up.parentElement) path.unshift(up)
+    const info = barOf(selected)
+    const { path, trail } = info
+    // Every read comes before the first write, so that the frame lays out once.
+    const p = panel.hidden ? null : panel.getBoundingClientRect()
     crumbs = path
-    const trail = [...path, selected].map(nameOf).join(" › ")
-    const able: Record<string, boolean> = {
-      parent: movable(parent),
-      earlier: inFlow && selected !== first,
-      later: inFlow && (selected === first || !!nextFlow(selected.nextElementSibling)),
-      text: editable(selected),
-      duplicate: true,
-      style: true,
-      remove: true,
-    }
-    flush()
-    bar.dataset.axis = across ? "x" : "y"
-    if (barTrail !== trail) {
-      barTrail = trail
+    if (barShown?.trail !== trail) {
       const refocus = !!barName.querySelector(":focus-visible")
       barName.replaceChildren()
       for (const [at, el] of path.entries()) {
@@ -1559,16 +1608,63 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       barName.append(here)
       if (refocus) barName.querySelector<HTMLElement>("button:last-of-type")?.focus()
     }
-    for (const button of barButtons) button.disabled = !able[button.dataset.do!]
+    if (barShown !== info) {
+      barShown = info
+      for (const button of barButtons) {
+        const off = !info.able[button.dataset.do!]
+        if (button.disabled !== off) button.disabled = off
+      }
+      const axis = info.across ? "x" : "y"
+      if (bar.dataset.axis !== axis) bar.dataset.axis = axis
+    }
+    bar.hidden = false
+    // A size not measured yet is the one read after a write: the new path in the bar.
     const [bw, bh] = sizeOf(bar, `b${trail}`)
+    flush()
     const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
     const [left, at] = besidePanel(
+      p,
       Math.max(4, Math.min(innerWidth - bw - 4, r.left)),
       Math.max(4, Math.min(innerHeight - bh - 4, top)),
       bw,
       bh,
     )
     bar.style.cssText = `left:${left}px;top:${at}px`
+  }
+  // What the bar shows for the selection: read again only when the selection or the page changes.
+  let barFor: {
+    el: Element
+    rev: number
+    path: Element[]
+    trail: string
+    across: boolean
+    able: Record<string, boolean>
+  } | null = null
+  function barOf(el: Element) {
+    if (barFor?.el === el && barFor.rev === rev && !glides.size) return barFor
+    const parent = el.parentElement
+    const first = nextFlow(parent?.firstElementChild ?? null)
+    const second = first && nextFlow(first.nextElementSibling)
+    const inFlow = !!second && (el === first || el === second || isFlow(el))
+    const path: Element[] = []
+    for (let up = parent; path.length < 3 && movable(up); up = up.parentElement) path.unshift(up)
+    barFor = {
+      el,
+      rev,
+      path,
+      trail: [...path, el].map(nameOf).join(" › "),
+      across: !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4,
+      able: {
+        parent: movable(parent),
+        earlier: inFlow && el !== first,
+        later: inFlow && (el === first || !!nextFlow(el.nextElementSibling)),
+        text: editable(el),
+        duplicate: true,
+        style: true,
+        remove: true,
+      },
+    }
+    return barFor
   }
   const redraw = () => {
     if (!frame) frame = requestAnimationFrame(draw)
@@ -2211,6 +2307,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const onScroll = (e?: Event) => {
     if (e?.type === "resize") {
       sizes.clear()
+      barFor = null
       placePanel()
     }
     if (selected || hovered || drag || marquee || editing || glides.size) redraw()

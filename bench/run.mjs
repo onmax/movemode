@@ -118,6 +118,7 @@ const SCENARIOS = [
   "dragSeveral",
   "scrollSelected",
   "marquee",
+  "selectPanel",
 ]
 
 async function run(browser, driver) {
