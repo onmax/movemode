@@ -15,19 +15,19 @@ beforeAll(() => {
 }, 60_000)
 afterAll(() => browser?.close())
 
-async function open(width, height = 800) {
+async function open(width, height = 800, search = "") {
   browser ??= await chromium.launch()
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce" })
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL })
   await context.route("**/*", (route) =>
-    route.request().url() === URL ? route.fulfill({ contentType: "text/html", body: html }) : route.abort(),
+    route.request().url() === URL + search ? route.fulfill({ contentType: "text/html", body: html }) : route.abort(),
   )
   const page = await context.newPage()
   page.setDefaultTimeout(5000)
   const errors = []
   page.on("pageerror", (error) => errors.push(String(error)))
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()))
-  await page.goto(URL)
+  await page.goto(URL + search)
   const demo = page.locator("movemode-demo")
   const box = (selector) =>
     page.evaluate((s) => {
@@ -66,10 +66,31 @@ const waitForReadout = (page) =>
   )
 
 test("the page shows the whole stack, keeps its own interface out of the page's way and writes every edit up for the agent", async () => {
-  const { page, demo, errors, box, click, current, elements, toggle, count, chrome } = await open(1280)
-  assert.ok(await demo.locator("#hint").isVisible(), "the shortcuts show at start")
+  const { page, demo, errors, box, click, current, toggle, count, chrome } = await open(1280)
+  assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
+  const help = demo.locator(".pill [data-do=help]")
+  await page.keyboard.press("?")
+  assert.ok(await demo.locator("#hint").isVisible())
+  assert.equal(await help.getAttribute("aria-expanded"), "true")
+  await page.keyboard.press("?")
+  assert.ok(await demo.locator("#hint").isHidden(), "? again closes them")
+  await help.click()
+  assert.ok(await demo.locator("#hint").isVisible())
   await page.keyboard.press("Escape")
   assert.ok(await demo.locator("#hint").isHidden())
+  await help.click()
+  await demo.getByRole("button", { name: "Close shortcuts" }).click()
+  assert.ok(await demo.locator("#hint").isHidden())
+
+  // The dock has no engine switch and no stress button, and only a pressed toggle is drawn filled.
+  assert.equal(await demo.locator("[data-engine]").count(), 0)
+  assert.equal(await demo.getByRole("button", { name: /^(JS|Rust|Stress)$/ }).count(), 0)
+  const filled = await page.evaluate(() =>
+    [...document.querySelector("movemode-demo").shadowRoot.querySelectorAll(".pill button")]
+      .filter((el) => getComputedStyle(el).backgroundColor === "rgb(250, 250, 250)")
+      .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed") ?? el.getAttribute("aria-expanded")}`),
+  )
+  assert.deepEqual(filled, ["move:true"])
 
   // The agent panel starts folded into its toggle, and with the hero heading selected nothing of the demo covers the
   // heading, the tool's selection bar or its style panel.
@@ -123,7 +144,8 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   assert.equal(await page.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
   assert.equal(await count(), "Changes 3")
 
-  // Plain pointer moves over the page are timed, with two decimals, and each engine times its own.
+  // Plain pointer moves over the page are timed, with two decimals, on the Rust engine, and so are drags.
+  assert.equal(await demo.locator(".engine").textContent(), "Rust")
   const r = await box("#features")
   await page.mouse.move(r.x + 20, r.y + 20)
   await page.mouse.move(r.x + r.width - 20, r.y + r.height / 2, { steps: 30 })
@@ -137,16 +159,11 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
     await page.mouse.move(x + dx, y + dy, { steps: 12 })
     await page.mouse.up()
   }
-  await demo.getByRole("button", { name: "Rust" }).click()
-  await page.waitForFunction(() =>
-    document.querySelector("movemode-demo").shadowRoot.querySelector("[data-engine=Rust][aria-pressed=true]"),
-  )
   await drag(".stat:nth-child(2)")
   await waitForReadout(page)
-  await demo.getByRole("button", { name: "JS" }).click()
   await drag(".stat:nth-child(3)", 0, 30)
   await waitForReadout(page)
-  assert.equal(await demo.locator(".note").textContent(), "")
+  assert.equal(await demo.locator(".engine").textContent(), "Rust")
 
   // The panel opens above the pill without moving it, and lists the changes as the agent gets them before the guide.
   const pill = await demo.locator(".pill").boundingBox()
@@ -220,32 +237,42 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   assert.equal(await copyButton.locator(".stack>span:not([hidden])").textContent(), "Copied")
   assert.equal((await copyButton.boundingBox()).width, width)
 
-  // Stress adds 5,000 elements, which the count says, a drag there still lands, and turning it off takes them and
-  // their changes away.
-  const changes = await count()
-  const plain = await elements()
-  await demo.getByRole("button", { name: "Stress" }).click()
+  assert.deepEqual(errors, [])
+})
+
+test("Copy for agent looks like the other dock buttons at rest and while the pointer is away", async () => {
+  const { page, demo, errors } = await open(1280)
+  const style = (selector) =>
+    page.evaluate((s) => {
+      const css = getComputedStyle(document.querySelector("movemode-demo").shadowRoot.querySelector(s))
+      return { background: css.backgroundColor, color: css.color }
+    }, selector)
+  const copy = await style(".pill [data-do=copy]")
+  assert.notEqual(copy.background, "rgb(250, 250, 250)")
+  assert.deepEqual(copy, await style(".pill [data-do=reset]"))
+  assert.equal(await demo.locator("[data-do=copy] .stack>span:not([hidden])").textContent(), "Copy for agent")
+  assert.deepEqual(errors, [])
+})
+
+test("?stress opens the page with 5,000 more elements, timed on the Rust engine, and the dock has no button for it", async () => {
+  const plain = await open(1280)
+  const normal = await plain.elements()
+  await plain.page.close()
+  const { page, demo, errors, elements, box } = await open(1280, 800, "?stress")
   assert.equal(await page.evaluate(() => document.querySelectorAll("[data-stress] *").length), 5000)
   await page.waitForFunction(
     (n) =>
       Number(document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", "")) >
       n + 5000,
-    plain,
+    normal,
   )
-  await drag("[data-stress] > :nth-child(3) > :nth-child(40)", 30, 20)
-  assert.equal(await count(), "Changes 6")
+  assert.ok((await elements()) >= normal + 5000)
+  const r = await box("[data-stress] > :nth-child(3)")
+  await page.mouse.move(r.x + 4, r.y + 4)
+  await page.mouse.move(r.x + r.width - 4, r.y + r.height - 4, { steps: 20 })
   await waitForReadout(page)
-  await demo.getByRole("button", { name: "Stress" }).click()
-  assert.equal(await page.evaluate(() => document.querySelectorAll("[data-stress]").length), 0)
-  assert.equal(await count(), changes)
-  await page.waitForFunction(
-    (n) =>
-      Number(
-        document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", ""),
-      ) === n,
-    plain,
-  )
-
+  assert.equal(await demo.locator(".engine").textContent(), "Rust")
+  assert.equal(await demo.getByRole("button", { name: "Stress" }).count(), 0)
   assert.deepEqual(errors, [])
 })
 
@@ -257,6 +284,10 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
     return r
   }
   assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
+  await page.keyboard.press("?")
+  assert.ok(await demo.locator("#hint").isVisible())
+  await page.keyboard.press("Escape")
+  assert.ok(await demo.locator("#hint").isHidden())
   const pill = await inside(demo.locator(".pill"))
   assert.ok(pill.height <= 96, JSON.stringify(pill))
   for (const button of await demo.locator(".pill button").all())
