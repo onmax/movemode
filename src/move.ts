@@ -175,13 +175,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const done: Op[] = []
   const undone: Op[] = []
   const shifts = new Map<Element, Spot & { base: [number, number]; inline: string }>()
-  const removed = new Map<Element, { value: string; priority: string }>()
+  // Each deleted element, with its style attribute from before, which undo puts back character for character.
+  const removed = new Map<Element, string | null>()
   // Each node of a copy, with the published element it copies, the copy that holds it, and the kinds of edit the node
   // it was copied from had then: the copy carries them, and the source has only the published element.
   const twins = new Map<Element, { of: Element; copy: Element; kinds: Set<Op["kind"]> }>()
 
   // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three carry style.
   const styleOf = (el: Element) => (el as HTMLElement).style
+  function setAttr(el: Element, value: string | null) {
+    if (value !== null) return el.setAttribute("style", value)
+    // Chromium writes a change made through el.style into the attribute only when something next reads it, so
+    // removing the attribute first would leave style="" behind. Reading it settles that write.
+    el.getAttribute("style")
+    el.removeAttribute("style")
+  }
   const ownsText = (el: Element) =>
     Array.from(el.childNodes).some((node) => node.nodeType === 3 && node.nodeValue?.trim())
   const nameOf = (el: Element) => {
@@ -539,20 +547,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       aligned: landed?.aligned ?? [],
       over: landed ? landed.over : from.over,
     }
+    const before = el.getAttribute("style")
     applyShift(el, to)
-    commit({ el, kind: "shift", undo: () => applyShift(el, from), redo: () => applyShift(el, to) })
+    const after = el.getAttribute("style")
+    commit({
+      el,
+      kind: "shift",
+      undo: () => (applyShift(el, from), setAttr(el, before)),
+      redo: () => (applyShift(el, to), setAttr(el, after)),
+    })
     if (landed) env.say?.(`Placed ${to.dx}, ${to.dy} from where it was${to.aligned.length ? ", aligned" : ""}`)
   }
   function hide(el: Element, on: boolean) {
-    const style = styleOf(el)
     if (on) {
-      removed.set(el, { value: style.getPropertyValue("display"), priority: style.getPropertyPriority("display") })
-      style.setProperty("display", "none", "important")
+      removed.set(el, el.getAttribute("style"))
+      styleOf(el).setProperty("display", "none", "important")
     } else {
-      const was = removed.get(el)
+      setAttr(el, removed.get(el) ?? null)
       removed.delete(el)
-      if (was?.value) style.setProperty("display", was.value, was.priority)
-      else style.removeProperty("display")
     }
   }
   function remove(el: Element) {
@@ -578,8 +590,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         twins.set(node, { of: twins.get(source)?.of ?? source, copy, kinds })
         const props = styled.get(source)
         if (props) styled.set(node, new Set(props))
-        const hidden = removed.get(source)
-        if (hidden) removed.set(node, hidden)
+        if (removed.has(source)) removed.set(node, removed.get(source) ?? null)
         const shifted = shifts.get(source)
         if (shifted && node !== copy) shifts.set(node, { ...shifted })
         node.removeAttribute("id")
@@ -1037,8 +1048,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let gesture: { prop: string; els: Element[]; before: (string | null)[] } | null = null
   const styled = new Map<Element, Set<string>>()
   const targets = () => (selected ? [selected, ...peers] : [])
-  const setAttr = (el: Element, value: string | null) =>
-    value === null ? el.removeAttribute("style") : el.setAttribute("style", value)
   function preview(prop: string, value: string, els = targets()) {
     if (gesture && gesture.prop !== prop) endGesture(true)
     gesture ??= { prop, els, before: els.map((el) => el.getAttribute("style")) }
@@ -1579,13 +1588,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dragDx = 0,
     dragDy = 0,
     dragFaded = false
-  const dragKept: [CSSStyleDeclaration, (readonly [string, string, string])[]][] = []
+  // Each lifted element's style attribute from before the drag, put back exactly when it ends.
+  const dragKept: [Element, string | null][] = []
 
   function lift(el: Element) {
     const style = styleOf(el)
-    const kept = ["translate", "transition", "pointer-events", "z-index", "position", "opacity", "will-change"].map(
-      (name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const,
-    )
+    dragKept.push([el, el.getAttribute("style")])
     const base = translateOf(el)
     const isStatic = getComputedStyle(el).position === "static"
     const rect = el.getBoundingClientRect()
@@ -1595,7 +1603,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     style.setProperty("will-change", "translate")
     if (isStatic) style.setProperty("position", "relative")
     style.setProperty("z-index", "2147483000")
-    dragKept.push([style, kept])
     return { el, base, origin, opacity: style.getPropertyValue("opacity") }
   }
   function beginDrag(el: Element, x: number, y: number) {
@@ -1712,11 +1719,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     drag = null
     dragPeers.clear()
     delete surface.dataset.drag
-    const setProp = (s: CSSStyleDeclaration, [name, value, priority]: readonly [string, string, string]) =>
-      value ? s.setProperty(name, value, priority) : s.removeProperty(name)
-    for (const [style, kept] of dragKept) for (const prop of kept) if (prop[0] !== "transition") setProp(style, prop)
+    // Back where it started without a transition, then with the page's own, so that nothing glides back.
+    for (const [member, attr] of dragKept) {
+      setAttr(member, attr)
+      styleOf(member).setProperty("transition", "none", "important")
+    }
     el.getBoundingClientRect()
-    for (const [style, kept] of dragKept) setProp(style, kept[1]!)
+    for (const [member, attr] of dragKept) setAttr(member, attr)
     dragKept.length = 0
     const place = (member: Element) =>
       shiftBy(member, dx, dy, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
