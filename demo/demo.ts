@@ -1,7 +1,7 @@
 import { createContext, destroyContext, domToCanvas } from "modern-screenshot"
 import * as v from "valibot"
 import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, type MoveChange } from "../src/change.ts"
-import { createEngine, ENGINE_WASM, type MoveEngine } from "../src/engine.ts"
+import { createEngine, ENGINE_WASM } from "../src/engine.ts"
 import { mountMove, MOVE_CSS, type MoveEntry, type MoveState } from "../src/index.ts"
 
 // The pill copies the ViteHub pill's values: its CSS lives in a private package. The panels use the tool's `.mv-float`.
@@ -18,17 +18,15 @@ kbd{display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;backgrou
 .pill button[aria-label]{padding:0}
 .pill button:disabled{opacity:.5;cursor:default}
 .pill button:not(:disabled):active{scale:.96}
-.pill button:is([aria-pressed=true],[aria-expanded=true]),.pill .primary{background:#fafafa;color:#0a0a0a}
+.pill button:is([aria-pressed=true],[aria-expanded=true]){background:#fafafa;color:#0a0a0a}
 .pill button:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:-1px}
-.pill .primary:focus-visible{outline-color:rgb(0 0 0/45%)}
+.pill button:is([aria-pressed=true],[aria-expanded=true]):focus-visible{outline-color:rgb(0 0 0/45%)}
 .pill b{font-weight:500;font-variant-numeric:tabular-nums}
 [data-do=changes] b{min-width:2ch;text-align:left}
-.seg{display:inline-flex;flex:none;gap:2px}
 .readouts{display:inline-flex;flex:none;align-items:center;gap:6px;height:28px;padding:0 4px;color:#a3a3a3}
 .readouts>span{display:inline-flex;gap:.25em}
 .readouts b{display:inline-block;color:#fafafa;text-align:right}
-.ms{width:4ch}.els{width:5ch}
-.note{flex:none;padding:0 8px;color:#fca5a5}.note:empty{display:none}
+.ms{width:4ch}.els{width:5ch}.readouts .engine{color:inherit}
 .stack{display:grid}.stack>span{grid-area:1/1;text-align:center}.stack>[hidden]{display:block;visibility:hidden}
 .pop{position:absolute;bottom:calc(100% + 8px);left:50%;translate:-50% 0;width:min(420px,100vw - 16px)}
 :not(.stack)>[hidden]{display:none!important}
@@ -63,7 +61,7 @@ details pre{margin-top:6px}
 pre{margin:0;padding:8px 10px;border-radius:6px;background:var(--tint);font:400 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .cover{position:fixed;pointer-events:auto}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true],[aria-expanded=true],.primary):hover{background:rgb(255 255 255/8%);color:#fafafa}.quiet:hover,summary:hover{background:var(--hover)}}
+@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true],[aria-expanded=true]):hover{background:rgb(255 255 255/8%);color:#fafafa}.quiet:hover,summary:hover{background:var(--hover)}}
 @media(max-width:639px){
   .dock{left:8px;right:8px;bottom:calc(8px + var(--lift,0px));translate:none;width:auto;max-width:none}
   .pill{flex-wrap:wrap;justify-content:center;row-gap:4px}
@@ -86,6 +84,7 @@ const CLOSE = icon('<path d="M18 6 6 18M6 6l12 12"/>')
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const MOD = MAC ? "⌘" : "Ctrl "
+// `?stress` on the page's URL adds 5,000 elements, to time moves on a large page: the benchmark opens it, the dock does not.
 const STRESS = 5000
 const SAMPLES = 120
 
@@ -124,18 +123,12 @@ shadow.innerHTML = `<style>${MOVE_CSS}${CSS}</style>
     <button type="button" data-do="reset" aria-label="Reset" title="Put everything back" disabled>${RESET}</button>
     <i></i>
     <button type="button" data-do="changes" aria-expanded="false" aria-controls="agent">Changes <b>0</b></button>
-    <button type="button" class="primary" data-do="copy">${COPY}<span class="stack"><span>Copy for agent</span><span hidden>Copied</span></span></button>
+    <button type="button" data-do="copy">${COPY}<span class="stack"><span>Copy for agent</span><span hidden>Copied</span></span></button>
     <i></i>
-    <div class="seg" role="group" aria-label="Engine">
-      <button type="button" data-engine="JS" aria-pressed="true">JS</button>
-      <button type="button" data-engine="Rust" aria-pressed="false">Rust</button>
-    </div>
-    <span class="note" role="status"></span>
     <span class="readouts">
-      <span title="Median time the tool took over the last ${SAMPLES} pointer moves on the page"><b class="ms">–</b>ms / move</span>
+      <span title="Median time the tool took over the last ${SAMPLES} pointer moves on the page"><b class="ms">–</b>ms / move on <b class="engine">Rust</b></span>
       <span><b class="els"></b>elements</span>
     </span>
-    <button type="button" data-do="stress" aria-pressed="false" title="Add ${STRESS.toLocaleString("en")} elements to the page">Stress</button>
     <button type="button" data-do="help" aria-label="Shortcuts" aria-expanded="false" aria-controls="hint">?</button>
   </div>
 </div>
@@ -176,9 +169,7 @@ addEventListener(
 
 // The time the tool takes for each pointer move on the page, hover or drag: window capture runs before its handler on
 // its surface, window bubble after.
-type Engine = "JS" | "Rust"
-let engineName: Engine = "JS"
-const samples: Record<Engine, number[]> = { JS: [], Rust: [] }
+const samples: number[] = []
 let movedAt = 0
 const onSurface = (e: Event) => moving && (e.target as Element).localName === "move-mode"
 addEventListener("pointermove", (e) => onSurface(e) && (movedAt = performance.now()), true)
@@ -204,9 +195,8 @@ document.documentElement.append(host)
 
 addEventListener("pointermove", (e) => {
   if (!movedAt || !onSurface(e)) return
-  const taken = samples[engineName]
-  taken.push(performance.now() - movedAt)
-  if (taken.length > SAMPLES) taken.shift()
+  samples.push(performance.now() - movedAt)
+  if (samples.length > SAMPLES) samples.shift()
   movedAt = 0
   readout()
 })
@@ -217,7 +207,7 @@ function readout() {
   if (reading) return
   reading = requestAnimationFrame(() => {
     reading = 0
-    const sorted = samples[engineName].toSorted((a, b) => a - b)
+    const sorted = samples.toSorted((a, b) => a - b)
     const mid = sorted.length >> 1
     const median = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
     $(".ms").textContent = sorted.length ? median.toFixed(2) : "–"
@@ -261,57 +251,28 @@ function showAgent(on: boolean, refocus = false) {
   } else if (refocus) control("changes").focus()
 }
 
-let rust: Promise<MoveEngine> | null = null
-async function useEngine(name: Engine) {
-  $(".note").textContent = ""
-  if (name === "Rust") {
-    rust ??= createEngine(ENGINE_WASM)
-    const engine = await rust.catch(() => null)
-    if (!engine) {
-      $(".note").textContent = "Rust could not start in this browser, so moves stay on JS"
-      return
-    }
+// The page runs the Rust engine. If the wasm cannot start, the tool keeps its own JS one and the readout says so.
+void createEngine(ENGINE_WASM)
+  .then((engine) => {
     tool.useEngine(engine)
-  } else tool.useEngine(null)
-  engineName = name
-  for (const button of shadow.querySelectorAll<HTMLButtonElement>("[data-engine]"))
-    button.setAttribute("aria-pressed", String(button.dataset.engine === name))
-  readout()
-}
+    samples.length = 0
+    return readout()
+  })
+  .catch(() => ($(".engine").textContent = "JS"))
 
-let stress: HTMLElement | null = null
-function toggleStress() {
-  if (stress) {
-    for (const { element } of entries) if (element.closest("[data-stress]")) tool.revert(element)
-    tool.select(null)
-    stress.remove()
-    stress = null
-  } else {
-    stress = Object.assign(document.createElement("section"), { ariaLabel: "Generated elements" })
-    stress.dataset.stress = ""
-    stress.style.cssText =
-      "display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:24px 0"
-    const group = Array.from(
-      { length: 99 },
-      (_, i) =>
-        `<i data-stress style="height:14px;border-radius:3px;background:oklch(0.9 0.03 ${(i * 37) % 360})"></i>`,
-    ).join("")
-    stress.innerHTML =
-      `<div data-stress style="display:grid;grid-template-columns:repeat(11,1fr);gap:3px;padding:6px;border-radius:8px;background:oklch(0.97 0.004 90)">${group}</div>`.repeat(
-        STRESS / 100,
-      )
-    document.querySelector("main")!.prepend(stress)
-    stress.scrollIntoView({
-      block: "start",
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-    })
-  }
-  samples.JS.length = samples.Rust.length = 0
-  readout()
-  control("stress").setAttribute("aria-pressed", String(!!stress))
-  status.textContent = stress
-    ? `Added ${STRESS.toLocaleString("en")} elements to the page`
-    : "Removed the generated elements"
+if (new URLSearchParams(location.search).has("stress")) {
+  const stress = Object.assign(document.createElement("section"), { ariaLabel: "Generated elements" })
+  stress.dataset.stress = ""
+  stress.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:24px 0"
+  const group = Array.from(
+    { length: 99 },
+    (_, i) => `<i data-stress style="height:14px;border-radius:3px;background:oklch(0.9 0.03 ${(i * 37) % 360})"></i>`,
+  ).join("")
+  stress.innerHTML =
+    `<div data-stress style="display:grid;grid-template-columns:repeat(11,1fr);gap:3px;padding:6px;border-radius:8px;background:oklch(0.97 0.004 90)">${group}</div>`.repeat(
+      STRESS / 100,
+    )
+  document.querySelector("main")!.prepend(stress)
 }
 
 function block({ change, element }: MoveEntry, i: number) {
@@ -514,19 +475,15 @@ async function copy() {
 shadow.addEventListener("click", (event) => {
   const button = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null
   if (!button) return
-  if (button.dataset.engine) return void useEngine(button.dataset.engine as Engine)
   const act = button.dataset.do
   if (act === "move") setMoving(!moving)
   else if (act === "undo") tool.undo()
   else if (act === "redo") tool.redo()
   else if (act === "reset") tool.reset()
   else if (act === "changes") showAgent(!agentOpen(), true)
-  else if (act === "stress") toggleStress()
   else if (act === "copy") void copy()
   else if (act === "help") showHint(!hintOpen())
 })
 
-// On a phone the shortcuts would cover the page, so there they open only from "?".
-showHint(matchMedia("(min-width: 640px)").matches)
 readout()
 setMoving(true)
