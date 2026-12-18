@@ -27,7 +27,7 @@ const drawn = (read) =>
       tags: Array.from(root.querySelectorAll(".mv-tag"), (el) => el)
         .filter(shown)
         .map((el) => el.textContent),
-      editing: !!root.querySelector(".mv-field"),
+      editing: !!root.querySelector(".mv-format"),
     }
   })
 const boxOf = (read, selector) =>
