@@ -11,7 +11,7 @@ const CSS = `
 button{all:unset;box-sizing:border-box;cursor:pointer}
 svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 kbd{display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;background:var(--tint);font:500 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center}
-.dock{position:fixed;left:50%;bottom:12px;translate:-50% 0;width:max-content;max-width:calc(100vw - 16px)}
+.dock{position:fixed;left:50%;bottom:64px;translate:-50% 0;width:max-content;max-width:calc(100vw - 16px)}
 .pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid rgb(255 255 255/12%);border-radius:12px;background:rgb(17 17 17/92%);box-shadow:0 8px 24px rgb(0 0 0/25%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#d4d4d4;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
 .pill i{flex:none;width:4px}
 .pill button{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;transition:background-color 150ms var(--ease),color 150ms var(--ease)}
