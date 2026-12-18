@@ -32,6 +32,10 @@
       "types": "./dist/change.d.mts",
       "default": "./dist/change.mjs"
     },
+    "./engine": {
+      "types": "./dist/engine.d.mts",
+      "default": "./dist/engine.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -40,11 +44,13 @@
   },
   "scripts": {
     "bench": "pnpm build && node bench/run.mjs",
+    "bench:engine": "pnpm build && node bench/kernels.mjs",
     "build": "tsdown",
     "demo": "node demo/build.ts",
     "docs:build": "pnpm --filter movemode-docs build",
     "docs:deploy": "pnpm --filter movemode-docs run deploy",
     "docs:dev": "pnpm --filter movemode-docs dev",
+    "engine": "node scripts/engine.mjs",
     "fmt": "oxfmt",
     "lint": "oxlint --deny-warnings && oxfmt --check",
     "prepack": "pnpm build",

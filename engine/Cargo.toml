@@ -1,0 +1,19 @@
+[package]
+name = "movemode-engine"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+# `cdylib` is the .wasm file the browser loads; `rlib` lets `cargo test` link the same code natively.
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
