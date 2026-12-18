@@ -97,7 +97,7 @@ shadow.innerHTML = `<style>${MOVE_CSS}${CSS}</style>
     <dl>
       <dt>Click</dt><dd>Select an element</dd>
       <dt>Double-click</dt><dd>Select its parent, or edit its text</dd>
-      <dt>Path in the bar</dt><dd>Select any ancestor</dd>
+      <dt>Drag a handle or a purple edge</dt><dd>Resize, or set padding and margin</dd>
       <dt><kbd>${MOD}B</kbd> <kbd>${MOD}I</kbd> <kbd>${MOD}U</kbd></dt><dd>Bold, italic, underline while editing text</dd>
       <dt><kbd>${MOD}D</kbd></dt><dd>Duplicate</dd>
       <dt><kbd>S</kbd></dt><dd>Open or close styles</dd>
