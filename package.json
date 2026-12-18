@@ -39,6 +39,7 @@
     "provenance": true
   },
   "scripts": {
+    "bench": "pnpm build && node bench/run.mjs",
     "build": "tsdown",
     "demo": "node demo/build.ts",
     "docs:build": "pnpm --filter movemode-docs build",
