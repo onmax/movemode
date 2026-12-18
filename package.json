@@ -1,6 +1,6 @@
 {
   "name": "movemode",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Move elements on a rendered page and get a description a coding agent can apply to the source.",
   "keywords": [
     "ai-agent",
