@@ -52,7 +52,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   type Op = {
     batch?: symbol
     el: Element
-    kind: "move" | "shift" | "text" | "remove"
+    kind: "move" | "shift" | "text" | "remove" | "duplicate"
     undo: () => void
     redo: () => void
   }
@@ -114,6 +114,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
     `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
+    `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>')}</button>` +
     `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
   root.append(surface, fx, bar)
 
@@ -157,6 +158,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const undone: Op[] = []
   const shifts = new Map<Element, Spot & { base: [number, number]; inline: string }>()
   const removed = new Map<Element, { value: string; priority: string }>()
+  // Each node of a copy, with the published element it copies and the copy that holds it.
+  const twins = new Map<Element, { of: Element; copy: Element }>()
 
   // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three carry style.
   const styleOf = (el: Element) => (el as HTMLElement).style
@@ -509,6 +512,32 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (selected === el) selected = null
     commit({ el, kind: "remove", undo: () => hide(el, false), redo: () => hide(el, true) })
     env.say?.(`Deleted ${nameOf(el)}`)
+  }
+  function duplicate(items: Element[]) {
+    const rects = new Map<Element, DOMRect>()
+    if (!still())
+      for (const el of items)
+        for (const kid of flowChildren(el.parentElement!)) rects.set(kid, kid.getBoundingClientRect())
+    const copies: Element[] = []
+    together(items, (el) => {
+      // SAFETY: a deep clone of an element is an element.
+      const copy = el.cloneNode(true) as Element
+      const from = [el, ...el.querySelectorAll("*")]
+      for (const [i, node] of [copy, ...copy.querySelectorAll("*")].entries()) {
+        twins.set(node, { of: twins.get(from[i]!)?.of ?? from[i]!, copy })
+        node.removeAttribute("id")
+      }
+      const shift = shifts.get(el)
+      if (shift) styleOf(copy).translate = shift.inline
+      el.after(copy)
+      const at = { parent: copy.parentNode!, next: copy.nextSibling }
+      if (rects.has(el)) rects.set(copy, rects.get(el)!)
+      copies.push(copy)
+      commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: () => put(copy, at.parent, at.next) })
+    })
+    settle(rects)
+    choose(copies)
+    env.say?.(copies.length > 1 ? `Duplicated ${copies.length} elements` : `Duplicated ${nameOf(items[0]!)}`)
   }
 
   const MARKS: Record<string, string> = { strong: "strong,b", em: "em,i", u: "u", s: "s,del,strike", a: "a[href]" }
@@ -980,6 +1009,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       earlier: inFlow && selected !== first,
       later: inFlow && (selected === first || !!nextFlow(selected.nextElementSibling)),
       text: editable(selected),
+      duplicate: true,
       remove: true,
     }
     flush()
@@ -1302,6 +1332,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     earlier: (el) => step(el, -1),
     later: (el) => step(el, 1),
     text: (el) => editText(el),
+    duplicate: (el) => duplicate([el]),
     remove: (el) => remove(el),
   }
   bar.addEventListener("click", (e) => {
@@ -1340,6 +1371,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     } else if (drag) used = false
     else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) undo()
     else if (mod && /^[yz]$/i.test(e.key)) redo()
+    else if (mod && !e.altKey && e.key.toLowerCase() === "d" && selected) duplicate([selected, ...peers])
     else if (mod || !selected) used = false
     else if (e.key.startsWith("Arrow")) {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
@@ -1424,7 +1456,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   function changes(): MoveEntry[] {
-    const els = touched()
+    // A deleted copy leaves nothing to make, and neither does what it holds.
+    const els = touched().filter((el) => {
+      const copy = twins.get(el)?.copy
+      return !copy || !removed.has(copy)
+    })
     if (!els.length) return []
     editing?.finish(true)
     // onChange fires while a drop still glides into place, and the boxes are of where things land. Setting the time,
@@ -1437,11 +1473,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       els.map((el) => {
         const gone = removed.has(el)
         const shift = shifts.get(el)
+        const copied = twins.get(el)?.copy === el
         return [
           el,
           {
             parent: el.parentElement!,
-            place: did(el, "move") && !gone ? placeOf(el) : null,
+            place: did(el, "move") && !gone && !copied ? placeOf(el) : null,
+            copy: copied ? placeOf(el) : null,
             box: gone ? null : pageBox(el),
             text: did(el, "text") ? textOf(el) : "",
             format: did(el, "text") ? markdownOf(el) : null,
@@ -1455,11 +1493,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }),
     )
     for (const op of done.toReversed()) op.undo()
+    // The source has no copy, so a copy and its nodes are named by the published elements they copy.
+    const source = (el: Element) => twins.get(el)?.of ?? el
     const labels = new Map<Element, string>()
-    const label = (el: Element) => labels.get(el) ?? labels.set(el, one(env.labelOf(el), 200)).get(el)!
+    const label = (el: Element) => {
+      const it = source(el)
+      return labels.get(it) ?? labels.set(it, one(env.labelOf(it), 200)).get(it)!
+    }
     const names = new Map<Element, MoveRef>()
-    const ref = (el: Element) =>
-      names.get(el) ?? names.set(el, { selector: one(env.pathOf(el), 2000), label: label(el) }).get(el)!
+    const ref = (el: Element) => {
+      const it = source(el)
+      return names.get(it) ?? names.set(it, { selector: one(env.pathOf(it), 2000), label: label(it) }).get(it)!
+    }
     const where = (place: ReturnType<typeof placeOf>): MovePlace => ({
       parent: ref(place.parent),
       index: place.index,
@@ -1470,26 +1515,31 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     })
     const entries = els.flatMap((el): MoveEntry[] => {
       const is = now.get(el)!
-      const wasPlace = is.place ? placeOf(el) : null
+      const twin = twins.get(el)
+      const src = source(el)
+      const wasPlace = is.place ? placeOf(src) : null
       const retexted = did(el, "text")
-      const wasText = textOf(el, retexted ? 2000 : 200)
-      const wasFormat = retexted ? markdownOf(el) : null
+      const wasText = textOf(src, retexted ? 2000 : 200)
+      const wasFormat = retexted ? markdownOf(src) : null
+      const same = (a?: Element, b?: Element) => a === (b && source(b))
       const moved =
         !!wasPlace &&
-        (wasPlace.parent !== is.place!.parent ||
-          wasPlace.before !== is.place!.before ||
-          wasPlace.after !== is.place!.after)
+        !(
+          same(wasPlace.parent, is.place!.parent) &&
+          same(wasPlace.before, is.place!.before) &&
+          same(wasPlace.after, is.place!.after)
+        )
       const classes =
-        typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 8) : []
+        typeof src.className === "string" ? src.className.trim().split(/\s+/).filter(Boolean).slice(0, 8) : []
       const attrs = HINTS.flatMap((name): [string, string][] => {
-        const value = el.getAttribute(name)
+        const value = src.getAttribute(name)
         return value ? [[name, one(value, 160)]] : []
       }).slice(0, 6)
       const change: MoveChange = {
         target: {
-          ...ref(el),
-          tag: el.tagName.toLowerCase(),
-          ...(el.id ? { id: one(el.id, 120) } : {}),
+          ...ref(src),
+          tag: src.tagName.toLowerCase(),
+          ...(src.id ? { id: one(src.id, 120) } : {}),
           ...(classes.length ? { classes: classes.map((name) => name.slice(0, 64)) } : {}),
           ...(attrs.length ? { attrs } : {}),
           ...(wasText ? { text: wasText.slice(0, 200) } : {}),
@@ -1526,11 +1576,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         ...(wasFormat && is.format && wasFormat[1] !== is.format[1]
           ? { format: { from: wasFormat[0], to: is.format[0] } }
           : {}),
+        ...(twin ? { cloned: is.copy ? { to: where(is.copy) } : { within: ref(twin.copy) } } : {}),
         ...(is.gone ? { removed: true as const } : {}),
-        box: { before: pageBox(el), ...(is.gone ? {} : { after: is.box! }) },
+        box: { before: pageBox(src), ...(is.gone ? {} : { after: is.box! }) },
         viewport: { w: innerWidth, h: innerHeight },
       }
-      return change.move || change.shift || change.text || change.format || change.removed
+      return change.move || change.shift || change.text || change.format || change.removed || change.cloned?.to
         ? [{ change, element: el }]
         : []
     })
@@ -1555,7 +1606,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function revert(el: Element) {
     for (const op of done.toReversed()) op.undo()
-    const rest = done.filter((op) => op.el !== el)
+    // Putting a copy back takes it off the page with everything done inside it.
+    const rest = done.filter((op) => op.el !== el && twins.get(op.el)?.copy !== el)
     done.length = undone.length = 0
     for (const op of rest) {
       op.redo()
