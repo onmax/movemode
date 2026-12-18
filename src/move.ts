@@ -1054,6 +1054,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     })
     env.say?.(`Changed ${prop}`)
   }
+  /** Ends the text edit and the style gesture in progress, keeping or dropping what they changed. */
+  function finishEdits(keep: boolean) {
+    editing?.finish(keep)
+    endGesture(keep)
+  }
   const apply = (prop: string, value: string) => {
     preview(prop, value)
     endGesture(true)
@@ -1940,6 +1945,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     )
   }
   function replay(source: Op[], destination: Op[], action: "undo" | "redo") {
+    finishEdits(true)
     if (!source.length || drag || marquee) return
     let op: Op
     do {
@@ -1984,13 +1990,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   function changes(): MoveEntry[] {
+    finishEdits(true)
     // A deleted copy leaves nothing to make, and neither does what it holds.
     const els = touched().filter((el) => {
       const copy = twins.get(el)?.copy
       return !copy || !removed.has(copy)
     })
     if (!els.length) return []
-    editing?.finish(true)
     // onChange fires while a drop still glides into place, and the boxes are of where things land. Setting the time,
     // unlike finish(), sends no finish event when the time is set back before the next frame.
     const gliding = [...glides].map((glide) => [glide, glide.currentTime] as const)
@@ -2128,7 +2134,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return entries
   }
   async function published<T>(read: () => Promise<T>) {
-    editing?.finish(true)
+    finishEdits(true)
     for (const glide of glides) glide.finish()
     const at = { x: scrollX, y: scrollY }
     busy = true
@@ -2155,7 +2161,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function reset() {
     press = marquee = null
     endDrag(false)
-    editing?.finish(false)
+    finishEdits(false)
     for (const op of done.toReversed()) op.undo()
     done.length = undone.length = 0
     peers = []
@@ -2185,7 +2191,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function stop() {
     if (!active) return
-    editing?.finish(true)
+    finishEdits(true)
     endDrag(false)
     active = false
     peers = []
