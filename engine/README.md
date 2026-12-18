@@ -9,7 +9,7 @@ The geometry movemode repeats on every pointer move, in Rust compiled to WebAsse
 
 ## Memory
 
-The crate has no allocator. It reserves two fixed buffers of `f32` in the WebAssembly memory, and JavaScript writes into one and reads the other through `Float32Array` views at the addresses `mm_input()` and `mm_output()` return.
+The crate has no allocator, so its memory never grows and the views JavaScript makes once stay valid. It reserves two fixed buffers of `f64`, the numbers JavaScript computes in, and JavaScript writes into one and reads the other through `Float64Array` views at the addresses `mm_input()` and `mm_output()` return.
 
 - Input: up to `mm_capacity()` rects (65,536), five floats each: left, top, right, bottom, then one value per kernel. For `enclosed` it is the index just past the rect's last descendant; for `snap` it is flags, 1 for the dragged element's parent or a rect inside it, plus 2 for the parent itself. A call with more rects reads the first 65,536.
 - Output of `mm_enclosed`: the indices of the enclosed rects; it returns how many.
