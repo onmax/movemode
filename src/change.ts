@@ -1,63 +1,66 @@
 import * as v from "valibot"
 
 const line = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/^[^\n\r]*$/))
-const px = v.pipe(v.number(), v.integer(), v.minValue(-100_000), v.maxValue(100_000))
-const count = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_000))
 
-const Ref = v.object({ selector: line(2000), label: line(200) })
-const Box = v.object({ x: px, y: px, w: px, h: px })
-const Edge = v.picklist(["left", "center", "right", "top", "middle", "bottom"])
-const Place = v.object({
-  parent: Ref,
-  index: count,
-  of: count,
-  after: v.optional(Ref),
-  before: v.optional(Ref),
-  layout: v.pipe(v.string(), v.regex(/^[a-z0-9, -]{1,40}$/)),
-})
+export const MoveChangeSchema = /* @__PURE__ */ (() => {
+  const px = v.pipe(v.number(), v.integer(), v.minValue(-100_000), v.maxValue(100_000))
+  const count = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_000))
 
-export const MoveChangeSchema = v.pipe(
-  v.object({
-    target: v.object({
-      ...Ref.entries,
-      tag: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,40}$/)),
-      id: v.optional(line(120)),
-      classes: v.optional(v.pipe(v.array(line(64)), v.maxLength(8))),
-      attrs: v.optional(
-        v.pipe(v.array(v.tuple([v.pipe(v.string(), v.regex(/^[a-z-]{1,32}$/)), line(160)])), v.maxLength(6)),
-      ),
-      text: v.optional(line(200)),
-    }),
-    move: v.optional(
-      v.object({ from: Place, to: Place, order: v.optional(v.pipe(v.array(line(200)), v.maxLength(12))) }),
-    ),
-    shift: v.optional(
-      v.object({
-        dx: px,
-        dy: px,
-        aligned: v.optional(
-          v.pipe(
-            v.array(v.object({ edge: Edge, toEdge: Edge, to: Ref, holder: v.optional(v.literal(true)) })),
-            v.maxLength(2),
-          ),
+  const Ref = v.object({ selector: line(2000), label: line(200) })
+  const Box = v.object({ x: px, y: px, w: px, h: px })
+  const Edge = v.picklist(["left", "center", "right", "top", "middle", "bottom"])
+  const Place = v.object({
+    parent: Ref,
+    index: count,
+    of: count,
+    after: v.optional(Ref),
+    before: v.optional(Ref),
+    layout: v.pipe(v.string(), v.regex(/^[a-z0-9, -]{1,40}$/)),
+  })
+
+  return v.pipe(
+    v.object({
+      target: v.object({
+        ...Ref.entries,
+        tag: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,40}$/)),
+        id: v.optional(line(120)),
+        classes: v.optional(v.pipe(v.array(line(64)), v.maxLength(8))),
+        attrs: v.optional(
+          v.pipe(v.array(v.tuple([v.pipe(v.string(), v.regex(/^[a-z-]{1,32}$/)), line(160)])), v.maxLength(6)),
         ),
-        over: v.optional(Ref),
+        text: v.optional(line(200)),
       }),
+      move: v.optional(
+        v.object({ from: Place, to: Place, order: v.optional(v.pipe(v.array(line(200)), v.maxLength(12))) }),
+      ),
+      shift: v.optional(
+        v.object({
+          dx: px,
+          dy: px,
+          aligned: v.optional(
+            v.pipe(
+              v.array(v.object({ edge: Edge, toEdge: Edge, to: Ref, holder: v.optional(v.literal(true)) })),
+              v.maxLength(2),
+            ),
+          ),
+          over: v.optional(Ref),
+        }),
+      ),
+      text: v.optional(v.object({ from: line(2000), to: line(2000) })),
+      removed: v.optional(v.literal(true)),
+      box: v.object({ before: Box, after: v.optional(Box) }),
+      viewport: v.object({ w: count, h: count }),
+    }),
+    v.check(
+      (change) => Boolean(change.move || change.shift || change.text || change.removed),
+      "A change changes something.",
     ),
-    text: v.optional(v.object({ from: line(2000), to: line(2000) })),
-    removed: v.optional(v.literal(true)),
-    box: v.object({ before: Box, after: v.optional(Box) }),
-    viewport: v.object({ w: count, h: count }),
-  }),
-  v.check(
-    (change) => Boolean(change.move || change.shift || change.text || change.removed),
-    "A change changes something.",
-  ),
-)
+  )
+})()
 export type MoveChange = v.InferOutput<typeof MoveChangeSchema>
-export type MoveRef = v.InferOutput<typeof Ref>
-export type MovePlace = v.InferOutput<typeof Place>
-export type MoveEdge = v.InferOutput<typeof Edge>
+export type MoveRef = NonNullable<MoveChange["move"]>["from"]["parent"]
+export type MovePlace = NonNullable<MoveChange["move"]>["from"]
+export type MoveEdge = NonNullable<NonNullable<MoveChange["shift"]>["aligned"]>[number]["edge"]
 
 const quote = (text: string, max = 80) => JSON.stringify(text.length > max ? `${text.slice(0, max - 1)}…` : text)
 const code = (selector: string) => `\`${selector.replaceAll("`", "'")}\``
