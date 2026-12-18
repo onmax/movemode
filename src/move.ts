@@ -133,7 +133,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dx: number
     dy: number
     slot: Slot | null
-    restore: () => void
   } | null = null
   let editing: { el: Element; finish: (keep: boolean) => void } | null = null
   let lastClick: { el: Element | null; at: number } = { el: null, at: 0 }
@@ -698,7 +697,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (isStatic) style.setProperty("position", "relative")
     style.setProperty("z-index", "2147483000")
     dragKept.push([style, kept])
-    return { el, base, origin, opacity: kept[5]![1], restore: () => {} }
+    return { el, base, origin, opacity: style.getPropertyValue("opacity") }
   }
   function beginDrag(el: Element, x: number, y: number) {
     if (el !== selected) peers = []
