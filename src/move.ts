@@ -535,6 +535,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     redraw()
   }
 
+  const barName = bar.querySelector(".mv-name")!
+  const barButtons = bar.querySelectorAll("button")
+  const isFlow = (el: Element) => env.isPage(el) && shown(el) && !outOfFlow(el)
+  const nextFlow = (n: Element | null) => {
+    while (n && !isFlow(n)) n = n.nextElementSibling
+    return n
+  }
   function drawBox(className: string, left: number, top: number, width: number, height: number) {
     const el = make("div", className)
     el.style.cssText = `left:${left}px;top:${top}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`
@@ -606,20 +613,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return
     }
     const parent = selected.parentElement
-    const kids = parent ? flowChildren(parent) : [],
-      at = kids.indexOf(selected)
-    const across =
-      kids.length > 1 && Math.abs(kids[0]!.getBoundingClientRect().top - kids[1]!.getBoundingClientRect().top) < 4
+    const first = nextFlow(parent?.firstElementChild ?? null)
+    const second = first && nextFlow(first.nextElementSibling)
+    const across = !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4
+    const inFlow = !!second && (selected === first || selected === second || isFlow(selected))
     bar.dataset.axis = across ? "x" : "y"
-    bar.querySelector(".mv-name")!.textContent = nameOf(selected)
+    const title = nameOf(selected)
+    if (barName.textContent !== title) barName.textContent = title
     const able: Record<string, boolean> = {
       parent: movable(parent),
-      earlier: at > 0,
-      later: at > -1 && at < kids.length - 1,
+      earlier: inFlow && selected !== first,
+      later: inFlow && (selected === first || !!nextFlow(selected.nextElementSibling)),
       text: editable(selected),
       remove: true,
     }
-    for (const button of bar.querySelectorAll("button")) button.disabled = !able[button.dataset.do!]
+    for (const button of barButtons) button.disabled = !able[button.dataset.do!]
     const top = r.top - bar.offsetHeight - 8 > 4 ? r.top - bar.offsetHeight - 8 : r.bottom + 8
     bar.style.left = `${Math.max(4, Math.min(innerWidth - bar.offsetWidth - 4, r.left))}px`
     bar.style.top = `${Math.max(4, Math.min(innerHeight - bar.offsetHeight - 4, top))}px`
@@ -1150,7 +1158,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     changed()
   }
 
-  const onScroll = () => redraw()
+  const onScroll = () => {
+    if (selected || hovered || drag || marquee || editing || glides.size) redraw()
+  }
   function start() {
     if (active) return
     active = true
