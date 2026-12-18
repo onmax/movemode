@@ -45,7 +45,7 @@ frame.srcdoc = `${page}<script>${script.replaceAll("</script", "<\\/script")}</s
 | `isPage`                     | Returns `false` for your own UI so it cannot be selected          |
 | `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                     |
 
-Set `--hi`, `--hi-fill`, `--sf`, `--ink`, `--float`, and optional `--guide` on the shadow host. See [Colors](/guide/installation#colors).
+Set `--hi`, `--hi-fill`, `--sf`, and optional `--guide` on the shadow host. See [Colors](/guide/installation#colors).
 
 ## Reading changes in the host
 
