@@ -138,3 +138,18 @@ test("on a 320px wide screen the bar stays inside the viewport", async () => {
     assert.ok(fit.left >= 0 && fit.right <= fit.width, JSON.stringify(fit))
   }, NESTED)
 })
+
+test("on a phone the path shows the selected name alone, so crumbs never overprint", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.mouse.click(P1.x, P1.y)
+    await drawn(read)
+    const shown = await read(() => {
+      const root = document.querySelector("my-review").shadowRoot
+      return [...root.querySelectorAll(".mv-name > *")]
+        .filter((el) => el.getClientRects().length)
+        .map((el) => el.hasAttribute("aria-current"))
+    })
+    assert.deepEqual(shown, [true])
+  }, NESTED)
+})

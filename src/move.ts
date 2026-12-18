@@ -2387,6 +2387,8 @@ export const MOVE_CSS: string =
   ".mv-name button{display:block;flex:0 100 auto;min-width:28px;max-width:12rem;padding:0 6px;border-radius:6px;font:inherit}" +
   ".mv-name [aria-current]{flex:0 1 auto;max-width:16rem;padding:0 6px;color:var(--mv-pill-ink-hover,#fafafa)}" +
   ".mv-sep{flex:none;opacity:.45}.mv-bar i{flex:none;width:4px}" +
+  // On a phone the ancestors would overprint each other: the selected name stays, and the parent button climbs.
+  "@media(max-width:640px){.mv-name>:not([aria-current]){display:none}}" +
   // A floating surface for panels next to the bar. It follows the color scheme: light-dark() reads --mv-scheme.
   ".mv-float{--mv-ring:var(--mv-float-ring,light-dark(rgb(0 0 0/10%),rgb(255 255 255/10%)));box-sizing:border-box;border-radius:12px;background:var(--mv-float-bg,light-dark(#fff,#171717));color:var(--mv-float-ink,light-dark(#404040,#e5e5e5));box-shadow:0 0 0 1px var(--mv-ring),var(--mv-float-shadow,0 4px 6px -1px rgb(0 0 0/10%),0 2px 4px -2px rgb(0 0 0/10%));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto}" +
   ".mv-input{box-sizing:border-box;height:28px;margin:0;padding:0 8px;border:1px solid var(--mv-ring);border-radius:6px;background:none;color:inherit;font:400 12px/26px ui-sans-serif,system-ui,sans-serif;outline:0}" +
