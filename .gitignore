@@ -4,3 +4,6 @@ dist
 .logs
 bench/.out
 bench/results
+.*.log
+.bench-*.json
+engine/target
