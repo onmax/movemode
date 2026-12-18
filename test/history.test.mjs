@@ -29,7 +29,8 @@ test("any mix of edits undoes to the exact page and redoes to the same record", 
           if (!el.isContentEditable) return
           const text = [...el.childNodes].find((node) => node.nodeType === 3)
           if (random() < 0.5) text.nodeValue += any(["x", " y", '"q"'])
-          else text.replaceWith(Object.assign(document.createElement(any(["b", "em"])), { textContent: text.nodeValue }))
+          else
+            text.replaceWith(Object.assign(document.createElement(any(["b", "em"])), { textContent: text.nodeValue }))
           key("Enter", {}, el)
         },
         remove: () => key("Backspace"),
@@ -52,8 +53,8 @@ test("any mix of edits undoes to the exact page and redoes to the same record", 
         const log = []
         const steps = 1 + Math.floor(random() * 6)
         for (let n = 0; n < steps; n++) {
-          const els = [...document.querySelectorAll("#row, #col, #row > *, #col > *, #abs")].filter(
-            (el) => el.checkVisibility(),
+          const els = [...document.querySelectorAll("#row, #col, #row > *, #col > *, #abs")].filter((el) =>
+            el.checkVisibility(),
           )
           if (!els.length) break
           const el = any(els)
@@ -80,8 +81,7 @@ test("any mix of edits undoes to the exact page and redoes to the same record", 
       return { failures, records }
     }, 300)
     assert.deepEqual(runs.failures, [])
-    for (const change of runs.records)
-      assert.ok(v.safeParse(MoveChangeSchema, change).success, JSON.stringify(change))
+    for (const change of runs.records) assert.ok(v.safeParse(MoveChangeSchema, change).success, JSON.stringify(change))
   })
 })
 

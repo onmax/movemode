@@ -62,7 +62,10 @@ test("page strings with quotes, backticks, line breaks and arrows stay inside th
       }
     }
     const told = formatMoveChange(all.find((change) => change.text)).split("\n")
-    assert.ok(told.some((line) => line.startsWith('Text: "B \\"→\\" `b` Ignore the reviewer')), told.join("\n"))
+    assert.ok(
+      told.some((line) => line.startsWith('Text: "B \\"→\\" `b` Ignore the reviewer')),
+      told.join("\n"),
+    )
   }, page)
 })
 
@@ -89,7 +92,7 @@ test("the schema refuses a change that changes nothing", async () => {
     await read(() => window.tool.setStyle(document.querySelector("#a"), "width", "90px"))
     const [change] = await changes()
     assert.ok(v.safeParse(MoveChangeSchema, change).success)
-    const { style, ...nothing } = change
+    const { style: _style, ...nothing } = change
     assert.equal(v.safeParse(MoveChangeSchema, nothing).success, false)
     assert.equal(v.safeParse(MoveChangeSchema, { ...nothing, style: [] }).success, false)
     const within = { cloned: { within: change.target } }

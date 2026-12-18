@@ -7,8 +7,12 @@ import { A, C, withFrame } from "./frame.mjs"
 const watch = (read) =>
   read(() => {
     const live = new Map()
-    const key = (target, type, fn, options) =>
-      [target, type, fn, typeof options === "boolean" ? options : !!options?.capture]
+    const key = (target, type, fn, options) => [
+      target,
+      type,
+      fn,
+      typeof options === "boolean" ? options : !!options?.capture,
+    ]
     const same = (a, b) => a.every((part, i) => part === b[i])
     const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype
     EventTarget.prototype.addEventListener = function (type, fn, options) {
