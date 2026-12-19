@@ -26,15 +26,15 @@ Multiple edits to the same element collapse into one change against the publishe
 
 ## Package exports
 
-| Export                | Purpose                                                                                      | Guide                                            |
-| --------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `mountMove(options)`  | Mounts the tool on the page inside its own shadow root                                       | [Installation](/guide/installation)              |
-| `mountMove({ dock })` | Adds a **Design** toggle with Undo, Redo and Reset while it is on                            | [Installation](/guide/installation#add-the-dock) |
-| `createMoveTool(env)` | Core tool for custom hosts or sandboxed frames; you pass the layer and naming helpers        | [Sandboxed frames](/guide/frames)                |
-| `createTargets()`     | Builds selectors and labels, and finds elements in later page versions                       | [Sandboxed frames](/guide/frames)                |
-| `movemode/engine`     | `createEngine` and `ENGINE_WASM`: snapping and box selection in Rust compiled to WebAssembly | [Installation](/guide/installation#rust-engine)  |
-| `MOVE_CSS`            | Styles for outlines, alignment guides, and the selection card                                | [Installation](/guide/installation#colors)       |
-| `movemode/change`     | DOM-free `MoveChangeSchema`, `formatMoveChange`, and `MOVE_GUIDE` for servers                | [Changes](/guide/changes)                        |
+| Export                | Purpose                                                                                                        | Guide                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `mountMove(options)`  | Mounts the tool on the page inside its own shadow root                                                         | [Installation](/guide/installation)              |
+| `mountMove({ dock })` | Adds a **Design** toggle with Undo, Redo and Reset while it is on                                              | [Installation](/guide/installation#add-the-dock) |
+| `createMoveTool(env)` | Core tool for custom hosts or sandboxed frames; you pass the layer and naming helpers                          | [Sandboxed frames](/guide/frames)                |
+| `createTargets()`     | Builds selectors and labels, and finds elements in later page versions                                         | [Sandboxed frames](/guide/frames)                |
+| `movemode/engine`     | `createEngine` and `ENGINE_WASM`: the geometry engine in Rust compiled to WebAssembly (default in `mountMove`) | [Installation](/guide/installation#rust-engine)  |
+| `MOVE_CSS`            | Styles for outlines, alignment guides, and the selection card                                                  | [Installation](/guide/installation#colors)       |
+| `movemode/change`     | DOM-free `MoveChangeSchema`, `formatMoveChange`, and `MOVE_GUIDE` for servers                                  | [Changes](/guide/changes)                        |
 
 ## What it does not do
 

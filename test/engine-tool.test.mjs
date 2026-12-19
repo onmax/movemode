@@ -10,7 +10,10 @@ const HTML = PAGE.replace("body{margin:0;", "body{margin:8px;").replace(
   "#row{display:flex;",
   "#row{width:320px;display:flex;",
 )
+const A = { x: 68, y: 48 }
 const B = { x: 170, y: 40 }
+const C = { x: 288, y: 48 }
+const A_EAST = { x: 118, y: 48 }
 
 // Fractional points along a wavy line, so ties and half pixels come up.
 const path = (from, to, steps) =>
@@ -30,7 +33,9 @@ const drawn = (read) =>
         requestAnimationFrame(() =>
           requestAnimationFrame(() =>
             resolve(
-              Array.from(document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-fx > *, .mv-bar"))
+              Array.from(
+                document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-fx > *, .mv-card, .mv-nav"),
+              )
                 .filter((el) => el.checkVisibility())
                 .map((el) => `${el.className} ${el.getAttribute("style")} ${el.textContent}`),
             ),
@@ -40,9 +45,13 @@ const drawn = (read) =>
   )
 
 /** Runs one pointer gesture with or without the engine (`modes[i]` for the move to point i) and puts the page back. */
-async function gesture({ page, read, changes }, modes, from, points, { modifier, key } = {}) {
+async function gesture({ page, read, changes }, modes, from, points, { modifier, key, select } = {}) {
   const use = (wasm) => read((on) => window.tool.useEngine(on ? window.engine : null), wasm)
   await use(modes[0])
+  if (select) {
+    await read((sel) => window.tool.select(document.querySelector(sel)), select)
+    await drawn(read)
+  }
   if (modifier) await page.keyboard.down(modifier)
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
@@ -69,6 +78,8 @@ const GESTURES = {
   "free drag": [ABS, path(ABS, { x: 262.4, y: 101.7 }, 30)],
   "drag out of a row": [B, path(B, { x: 171.5, y: 150.5 }, 30), { modifier: "Alt" }],
   "straight drag": [ABS, path(ABS, { x: 240, y: 214 }, 24), { modifier: "Shift" }],
+  "reorder in row": [A, path(A, { x: C.x + 24, y: C.y }, 24)],
+  "resize handle": [A_EAST, path(A_EAST, { x: A_EAST.x + 42.5, y: A_EAST.y + 8 }, 16), { select: "#a" }],
 }
 
 test("each gesture selects, draws and records the same with the engine as without", async () => {
@@ -91,9 +102,13 @@ test("each gesture selects, draws and records the same with the engine as withou
       assert.deepEqual(wasm, js, name)
       assert.ok(js.record.length > 0, `${name} records a change`)
     }
-    // The gestures exercise what the engine computes: guides, and a marquee that picks several elements.
+    // The gestures exercise what the engine computes: guides, drop line, resize tag, and a marquee.
     const shown = (await gesture(frame, [false], ...GESTURES["free drag"])).seen.flat().join("\n")
     assert.match(shown, /mv-guide/)
+    const reorder = (await gesture(frame, [true], ...GESTURES["reorder in row"])).seen.flat().join("\n")
+    assert.match(reorder, /mv-line/)
+    const resize = (await gesture(frame, [true], ...GESTURES["resize handle"])).seen.flat().join("\n")
+    assert.match(resize, /mv-tag-size/)
     const marquee = await gesture(
       frame,
       GESTURES.marquee[1].map(() => true),
@@ -104,7 +119,7 @@ test("each gesture selects, draws and records the same with the engine as withou
       ["#row", "#col", "#abs"],
     )
   }, HTML)
-})
+}, 60_000)
 
 test("useEngine switches in the middle of a gesture without changing what happens", async () => {
   await withFrame(async (frame) => {
@@ -135,4 +150,4 @@ test("useEngine switches in the middle of a gesture without changing what happen
       assert.deepEqual(off, js, `${name}, engine off halfway`)
     }
   }, HTML)
-})
+}, 60_000)

@@ -1,4 +1,3 @@
-import { createEngine, ENGINE_WASM } from "../src/engine.ts"
 import { mountMove } from "../src/index.ts"
 
 // `?stress` on the page's URL adds 5,000 elements, to time moves on a large page: the benchmark opens it, the dock does not.
@@ -31,11 +30,6 @@ if (shell) {
   new dockWindow.ResizeObserver(fit).observe(dock)
   dockWindow.addEventListener("resize", fit)
 }
-
-// The page runs the Rust engine. If the wasm cannot start, the tool keeps its own JS one.
-void createEngine(ENGINE_WASM)
-  .then((engine) => tool.useEngine(engine))
-  .catch(() => {})
 
 if (new URLSearchParams(dockWindow.location.search).has("stress")) {
   const stress = Object.assign(document.createElement("section"), { ariaLabel: "Generated elements" })

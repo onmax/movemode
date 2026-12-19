@@ -47,7 +47,7 @@ Names elements in the current document: `pathOf(element)` returns a selector, `l
 function createEngine(base64: string): Promise<MoveEngine>
 ```
 
-Loads the Rust engine from `movemode/engine`: pass `ENGINE_WASM`. It computes snapping and the selection box in WebAssembly with the same results as `createJsEngine()`. See [Rust engine](/guide/installation#rust-engine).
+Loads the Rust geometry engine from `movemode/engine`: pass `ENGINE_WASM`. `mountMove` loads it by default; it computes snapping, box selection, drop-slot search, container hit-testing, resize/spacing zones, and card placement in WebAssembly with the same results as `createJsEngine()`. See [Rust engine](/guide/installation#rust-engine).
 
 ### formatMoveChange(change)
 
@@ -105,7 +105,7 @@ type MoveTool = {
 | `select(element)`                | Selects an element, or clears selection with `null`                                                                                     |
 | `changes()`                      | One `{ change, element }` entry per changed element                                                                                     |
 | `published(read)`                | Shows the published page while `read` runs, for screenshots                                                                             |
-| `useEngine(engine)`              | Runs snapping and the selection box through `engine`, or in JavaScript with `null`                                                      |
+| `useEngine(engine)`              | Runs geometry through `engine`, or in JavaScript with `null`                                                                            |
 | `setStyle(element, prop, value)` | Sets one inline CSS property as one undo step; ignores an invalid value or a name that is not lowercase letters and dashes (40 at most) |
 | `styleOf(element)`               | The computed values of the properties the style panel edits                                                                             |
 
@@ -115,8 +115,8 @@ type MoveTool = {
 type MountOptions = MoveEvents & {
   /** Return true for your own interface on the page, so that it can't be selected. */
   ignore?: (element: Element) => boolean
-  /** Run snapping and the selection box through this engine. */
-  engine?: MoveEngine
+  /** Geometry engine. Defaults to the Rust WebAssembly engine (falling back to JS if unavailable); pass `null` for JS. */
+  engine?: MoveEngine | null
   /** px an edge or center must come within to be pulled onto another; 6 by default, 0 is off. */
   snap?: number
   /** false leaves out the style panel and its bar button. */
@@ -140,7 +140,7 @@ type MoveEnv = MoveEvents & {
   pathOf: (element: Element) => string
   labelOf: (element: Element) => string
   isPage: (element: Element) => boolean
-  engine?: MoveEngine // the Rust engine from movemode/engine; JavaScript by default
+  engine?: MoveEngine // the Rust engine from movemode/engine; JavaScript fallback when omitted
   panel?: boolean // false leaves out the style panel and its button
   snap?: number // px an edge or center must come within to be pulled onto another; 6 by default, 0 is off
 }
