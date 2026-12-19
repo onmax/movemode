@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "vitest"
-import { A, P1, PAGE, withFrame } from "./frame.mjs"
+import { A, C, P1, PAGE, withFrame } from "./frame.mjs"
 
 // The same page two levels deeper, so the row has ancestors the tool may select. Nothing moves on screen.
 const NESTED = PAGE.replace("<body>", '<body><main><section id="free" class="card">').replace(
@@ -53,6 +53,32 @@ test("the card is named for the selection, its bar shows no name, and the parent
 
     await parent.click()
     assert.equal((await drawn(read)).current, "div#row")
+  }, NESTED)
+})
+
+test("after climbing to the parent, the child button goes back down the same way", async () => {
+  await withFrame(async ({ page, read }) => {
+    const nav = (act) => page.frames()[1].locator(`.mv-nav [data-do=${act}]`)
+    await page.mouse.click(C.x, C.y)
+    assert.equal((await drawn(read)).current, "div#c")
+    assert.ok(await nav("child").isDisabled(), "a leaf has no child to go down to")
+
+    await nav("parent").click()
+    await nav("parent").click()
+    assert.equal((await drawn(read)).current, "section#free.card")
+    await nav("child").hover()
+    assert.deepEqual((await drawn(read)).hover, [await boxOf(read, "#row")])
+    await nav("child").click()
+    assert.equal((await drawn(read)).current, "div#row")
+    // Back to the third box it came from, not the row's first child.
+    await nav("child").click()
+    assert.equal((await drawn(read)).current, "div#c")
+
+    // With no climb to retrace, down is the first child, as Enter has always done.
+    await page.mouse.click(5, 5)
+    assert.equal((await drawn(read)).current, "div#row")
+    await page.keyboard.press("Enter")
+    assert.equal((await drawn(read)).current, "div#a")
   }, NESTED)
 })
 

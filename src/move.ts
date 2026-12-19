@@ -133,9 +133,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   // The three moves sit in a tab tucked under the card's bottom edge, so the open panel never holds them.
   const nav = make("div", "mv-nav")
   nav.setAttribute("role", "toolbar")
-  nav.setAttribute("aria-label", "Move or select parent")
+  nav.setAttribute("aria-label", "Select parent or child, or move")
   nav.innerHTML =
     `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
+    `<button type="button" data-do="child" aria-label="Select the element inside this one" title="Select child (Enter)" aria-keyshortcuts="Enter">${icon('<path d="M20 4h-7a4 4 0 0 0-4 4v12"/><path d="m14 15-5 5-5-5"/>')}</button>` +
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="m18 15-6-6-6 6"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="m6 9 6 6 6-6"/>')}</button>`
   root.append(surface, fx, nav, card)
@@ -143,6 +144,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let active = false
   let hovered: Element | null = null
   let selected: Element | null = null
+  // The elements the parent button climbed from, so the child button goes back down the same way.
+  let climbed: Element[] = []
   let peers: Element[] = []
   let marquee: {
     box: DOMRect
@@ -2115,6 +2118,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       across: !!second && Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) < 4,
       able: {
         parent: movable(parent),
+        child: !!child(el),
         earlier: inFlow && el !== first,
         later: inFlow && (el === first || !!nextFlow(el.nextElementSibling)),
         text: editable(el),
@@ -2418,7 +2422,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     fillPanel()
     env.onChange?.({ rev, undo: done.length > 0, redo: undone.length > 0, selected: selected && nameOf(selected) })
   }
-  function select(el: Element | null) {
+  function select(el: Element | null, climb?: Element[]) {
+    climbed = climb ?? []
     editing?.finish(true)
     peers = []
     selected = el
@@ -2703,7 +2708,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const from = lastClick.from?.contains(item) ? lastClick.from : item
       lastClick = { el: null, at: 0, from: null }
       if (editable(item)) return editText(item)
-      return select(movable(from.parentElement) ? from.parentElement : from)
+      return movable(from.parentElement) ? up(from) : select(from)
     }
     lastClick = { el: item, at: e.timeStamp, from: selected }
     select(item)
@@ -2727,8 +2732,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       : []
     return kids[(kids.indexOf(el) + by + kids.length) % kids.length] ?? null
   }
+  const up = (el: Element) => select(el.parentElement, [...climbed, el])
+  // Down goes back to the element the climb came from, or else to the first child.
+  const below = (el: Element) => (climbed.at(-1)?.parentElement === el ? climbed.at(-1)! : child(el))
   const acts: Record<string, (el: Element) => void> = {
-    parent: (el) => movable(el.parentElement) && select(el.parentElement),
+    parent: (el) => movable(el.parentElement) && up(el),
+    child: (el) => {
+      const kid = below(el)
+      if (kid) select(kid, kid === climbed.at(-1) ? climbed.slice(0, -1) : [])
+    },
     earlier: (el) => step(el, -1),
     later: (el) => step(el, 1),
     text: (el) => editText(el),
@@ -2751,14 +2763,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         editing.finish(true)
         if (act === "text") return
       }
-      if (act === "parent") hovered = null
+      if (act === "parent" || act === "child") hovered = null
       acts[act]!(selected)
     })
-  // The parent button under the pointer or the focus outlines the element it selects.
+  // The parent or child button under the pointer or the focus outlines the element it selects.
   const point = (e: Event) => {
-    const up =
-      !e.type.endsWith("out") && e.target instanceof Element && !!e.target.closest("[data-do=parent]:not(:disabled)")
-    const el = up && selected ? selected.parentElement : null
+    const to =
+      e.type.endsWith("out") || !(e.target instanceof Element) ? null : e.target.closest("button:not(:disabled)")
+    const act = to instanceof HTMLElement ? to.dataset.do : undefined
+    const el = !selected ? null : act === "parent" ? selected.parentElement : act === "child" ? below(selected) : null
     if (el === hovered) return
     hovered = el
     redraw()
@@ -2811,7 +2824,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     else if (e.key === "Enter" && !onButton) {
       if (e.shiftKey) acts.parent!(selected)
       else if (editable(selected)) editText(selected)
-      else if (child(selected)) select(child(selected))
+      else acts.child!(selected)
     } else if (e.key === "Tab") select(sibling(selected, e.shiftKey ? -1 : 1))
     else if (e.key === "Backspace" || e.key === "Delete") remove(selected)
     else used = false
