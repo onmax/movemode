@@ -11,7 +11,7 @@ const RICH = `<!doctype html><html><head><style>body{margin:0;font:16px/24px san
 const BEFORE = `<p id="t">Ship faster with <strong>less</strong> <a href="/docs">reading</a> and <code>pnpm</code></p>`
 const T = { x: 30, y: 32 }
 
-async function editing(run) {
+async function editing(run, setup) {
   await withFrame(async (frame) => {
     const { page, read } = frame
     const html = () => read(() => document.querySelector("#t").outerHTML)
@@ -51,6 +51,7 @@ async function editing(run) {
       )
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     }
+    await setup?.(frame)
     await page.mouse.click(T.x, T.y)
     await page.keyboard.press("Enter")
     assert.equal(await read(() => document.querySelector("#t").getAttribute("contenteditable")), "plaintext-only")
@@ -313,4 +314,57 @@ test("a link takes web, mail, phone, fragment and relative addresses, and refuse
       await page.keyboard.press("Control+z")
     }
   })
+})
+
+const linkRecord = async (changes) => {
+  const entry = (await changes()).find((change) => change.style)
+  assert.ok(entry, "the link's style is in the record")
+  return entry
+}
+
+test("styling a link after its paragraph's words were edited records the link on the page, not a copy", async () => {
+  await editing(async ({ page, read, select, changes }) => {
+    await read(() => {
+      window.link = document.querySelector("#t a")
+    })
+    await select("Ship")
+    await page.keyboard.type("Sail")
+    await page.keyboard.press("Enter")
+    assert.equal(await read(() => document.querySelector("#t a") === window.link), true, "the link is the page's own")
+    await read(() => window.tool.setStyle(window.link, "color", "red"))
+    const entry = await linkRecord(changes)
+    assert.equal(entry.target.selector, "#t > a")
+    assert.deepEqual(entry.style, [{ prop: "color", from: "#0000ee", to: "#ff0000" }])
+    assert.ok(entry.box.before.w > 0 && entry.box.before.h > 0, "the link had a box on the published page")
+  })
+})
+
+test("words edited after a link was styled keep the link on the page, through undo and redo", async () => {
+  await editing(
+    async ({ page, read, select, changes }) => {
+      await select("Ship")
+      await page.keyboard.type("Sail")
+      await page.keyboard.press("Enter")
+      const entry = await linkRecord(changes)
+      assert.ok(entry.box.after.w > 0 && entry.box.after.h > 0, "the styled link still has a box")
+      assert.deepEqual(entry.style, [{ prop: "color", from: "#0000ee", to: "#ff0000" }])
+      const attached = () => read(() => window.link.isConnected && document.querySelector("#t a") === window.link)
+      assert.equal(await attached(), true)
+      await read(() => window.tool.undo())
+      assert.equal(await attached(), true, "undo")
+      assert.equal(await read(() => document.querySelector("#t").textContent.startsWith("Ship faster")), true)
+      await read(() => window.tool.redo())
+      assert.equal(await attached(), true, "redo")
+      assert.equal(await read(() => document.querySelector("#t").textContent.startsWith("Sail faster")), true)
+      await read(() => window.tool.reset())
+      assert.equal(await attached(), true, "reset")
+      assert.equal(await read(() => document.querySelector("#t").outerHTML), BEFORE.replace(/^<p id="t"/, '<p id="t"'))
+    },
+    async ({ read }) => {
+      await read(() => {
+        window.link = document.querySelector("#t a")
+        window.tool.setStyle(window.link, "color", "red")
+      })
+    },
+  )
 })

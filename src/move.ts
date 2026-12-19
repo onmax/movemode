@@ -981,10 +981,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!editable(el) || editing) return
     // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three can take focus.
     const host = el as HTMLElement
-    const before = Array.from(el.childNodes)
     const was = el.innerHTML
     const attr = el.getAttribute("contenteditable")
-    el.replaceChildren(...before.map((node) => node.cloneNode(true)))
+    // The words are edited where they stand, so the page's own nodes and what was recorded on them stay. What undo and
+    // redo hold is the tree as it was: each element's children and each text's words, put back on the same nodes.
+    const shape = () => {
+      const parents = [el, ...el.querySelectorAll("*")].map((node) => [node, Array.from(node.childNodes)] as const)
+      const words = parents.flatMap(([, kids]) =>
+        kids
+          .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
+          .map((kid) => [kid, kid.data] as const),
+      )
+      return () => {
+        for (const [node, kids] of parents)
+          if (kids.length !== node.childNodes.length || kids.some((kid, i) => kid !== node.childNodes[i]))
+            node.replaceChildren(...kids)
+        for (const [kid, data] of words) if (kid.data !== data) kid.data = data
+      }
+    }
+    const restore = shape()
     const kept = new Set(el.querySelectorAll("*"))
     const hollow = new Set([...kept].filter((node) => !node.firstChild))
     const breaks = getComputedStyle(el).display !== "inline"
@@ -1251,15 +1266,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((sheet) => sheet !== ringless)
       if (current()) getSelection()?.removeAllRanges()
       if (keep) tidy()
-      if (!keep || !textOf(el) || el.innerHTML === was) el.replaceChildren(...before)
+      if (!keep || !textOf(el) || el.innerHTML === was) restore()
       else {
-        const after = Array.from(el.childNodes)
-        commit({
-          el,
-          kind: "text",
-          undo: () => el.replaceChildren(...before),
-          redo: () => el.replaceChildren(...after),
-        })
+        const redo = shape()
+        commit({ el, kind: "text", undo: restore, redo })
         env.say?.("Text changed")
       }
       redraw()
