@@ -2059,7 +2059,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         left = mode === "left" || (mode !== "right" && rx + w > innerWidth - 8)
         if (mode === "right" || mode === "left") {
           x = mode === "right" ? r.right + 8 : r.left - 8 - w
-          y = Math.max(8, Math.min(innerHeight - 8 - TAB - h, ry))
+          // Beside, the card starts level with the selection's top, not with the row's spot above or below it.
+          y = Math.max(8, Math.min(innerHeight - 8 - TAB - h, r.top))
           tall = h
         } else {
           up = mode === "up" || mode === "cutUp"

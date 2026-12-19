@@ -43,7 +43,9 @@ test("the three moves hang as a tab centred on the row, on the side opposite the
       assert.ok(visible >= 19 && visible <= 24, JSON.stringify(shown))
       const mid = (shown.nav.left + shown.nav.right) / 2
       assert.ok(Math.abs(mid - (shown.row.left + shown.row.right) / 2) <= 1.5, JSON.stringify(shown))
-      assert.ok(shown.nav.bottom <= shown.el.top || shown.nav.top >= shown.el.bottom, "the tab leaves the box clear")
+      const { nav, el } = shown
+      const clear = nav.bottom <= el.top || nav.top >= el.bottom || nav.right <= el.left || nav.left >= el.right
+      assert.ok(clear, `the tab leaves the box clear: ${JSON.stringify(shown)}`)
       const hit = await read(
         ({ x, y }) => {
           const root = document.querySelector("my-review").shadowRoot
@@ -148,6 +150,8 @@ test("the closed row stays beside the box, with room for the tab, while the page
           : bar.top - el.bottom
       assert.ok(gap >= 0 && gap <= (beside ? 10 : 36), `scrolled ${y}: ${JSON.stringify({ bar, el })}`)
       assert.ok(nav.bottom <= el.top || nav.top >= el.bottom || beside, `scrolled ${y}: the tab covers the box`)
+      // Beside, the row starts level with the box, or higher only as far as the open panel needs to fit.
+      if (beside && el.top >= 8) assert.ok(bar.top <= el.top + 1, `scrolled ${y}: ${JSON.stringify({ bar, el })}`)
     }
   }, TALL)
 })
