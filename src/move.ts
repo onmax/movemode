@@ -188,11 +188,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const setCursor = (c: string) => {
     if (surfaceCursor !== c) surface.style.cursor = surfaceCursor = c
   }
+  // The selection's rect, read once per frame: a glide, a page transition or a late font can move it between edits.
   let selRect: { el: Element; rev: number; rect: DOMRect } | null = null
+  let selFrame = 0
   const selectedRect = (el: Element) => {
     if (selRect?.el === el && selRect.rev === rev) return selRect.rect
     const rect = el.getBoundingClientRect()
     selRect = { el, rev, rect }
+    selFrame ||= requestAnimationFrame(() => {
+      selFrame = 0
+      selRect = null
+    })
     return rect
   }
   type DragSlotEntry = {
@@ -821,6 +827,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       glides.add(glide)
       const landed = () => {
         glides.delete(glide)
+        selRect = null
         redraw()
       }
       glide.addEventListener("finish", landed)

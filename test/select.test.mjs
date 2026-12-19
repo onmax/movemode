@@ -179,3 +179,22 @@ test("duplicate shows a square with a plus, not the copy icon of two squares", a
     assert.deepEqual([button.label, button.keys], ["Duplicate", "Meta+D Control+D"])
   })
 })
+
+test("the selection outline follows the element when the page moves it between edits", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await read(() => new Promise(requestAnimationFrame))
+    // The page, not the tool, shifts the box: no edit, so nothing tells the tool it moved.
+    await read(() => (document.querySelector("#a").style.translate = "0 20px"))
+    // Hovering another box redraws the selection.
+    await page.mouse.move(C.x, C.y)
+    await page.mouse.move(C.x + 4, C.y + 4)
+    const outlined = await read(async () => {
+      await new Promise(requestAnimationFrame)
+      const el = document.querySelector("my-review").shadowRoot.querySelector(".mv-sel")
+      const r = el.getBoundingClientRect()
+      return [r.left, r.top, r.width, r.height].map(Math.round)
+    })
+    assert.deepEqual(outlined, await boxOf(read, "#a"))
+  })
+})
