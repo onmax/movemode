@@ -907,6 +907,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       delete surface.dataset.editing
       if (attr === null) el.removeAttribute("contenteditable")
       else el.setAttribute("contenteditable", attr)
+      doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((sheet) => sheet !== ringless)
       if (current()) getSelection()?.removeAllRanges()
       if (keep) tidy()
       if (!keep || !textOf(el) || el.innerHTML === was) el.replaceChildren(...before)
@@ -943,6 +944,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     editing = { el, finish, place }
     surface.dataset.editing = ""
     el.setAttribute("contenteditable", "plaintext-only")
+    // The browser rings the element it focuses for typing, inside the .mv-editing outline: one outline is enough. The
+    // rule lives in the document only while editing, so the page's markup stays as it was.
+    const ringless = new CSSStyleSheet()
+    ringless.replaceSync("[contenteditable]:focus{outline:none!important}")
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, ringless]
     root.append(strip)
     host.focus({ preventScroll: true })
     const all = doc.createRange()

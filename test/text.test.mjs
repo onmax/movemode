@@ -228,3 +228,24 @@ test("an edit of words alone is recorded and printed as before", async () => {
     )
   })
 })
+
+test("a double-click into the words draws one outline round them, and the page keeps its focus ring after", async () => {
+  await withFrame(async ({ page, read }) => {
+    const ring = () => read(() => getComputedStyle(document.querySelector("#p1")).outlineStyle)
+    await page.mouse.dblclick(P1.x, P1.y)
+    assert.equal(await read(() => document.activeElement?.id), "p1")
+    assert.equal(await ring(), "none")
+    assert.equal(
+      await read(() => document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-editing").length),
+      1,
+    )
+    await page.keyboard.press("Escape")
+    assert.equal(await read(() => document.adoptedStyleSheets.length), 0)
+    await read(() => {
+      const p = document.querySelector("#p1")
+      p.contentEditable = "true"
+      p.focus()
+    })
+    assert.equal(await ring(), "auto")
+  })
+})
