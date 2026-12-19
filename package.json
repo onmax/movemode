@@ -63,7 +63,6 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "modern-screenshot": "^4.7.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "playwright": "1.65.1",

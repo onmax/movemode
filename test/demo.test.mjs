@@ -5,8 +5,7 @@ import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
 import { afterAll, beforeAll, test } from "vitest"
 
-// The page `pnpm demo` publishes, built here so the test also runs from a clean checkout, and served from a URL so
-// the clipboard works.
+// The page `pnpm demo` publishes, built here so the test also runs from a clean checkout.
 const URL = "https://demo.test/"
 let html, browser
 beforeAll(() => {
@@ -18,7 +17,6 @@ afterAll(() => browser?.close())
 async function open(width, height = 800, search = "") {
   browser ??= await chromium.launch()
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce" })
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL })
   await context.route("**/*", (route) =>
     route.request().url() === URL + search ? route.fulfill({ contentType: "text/html", body: html }) : route.abort(),
   )
@@ -50,9 +48,7 @@ async function open(width, height = 800, search = "") {
     await site.evaluate(() => new Promise(requestAnimationFrame))
     return site.locator("move-mode .mv-card").getAttribute("aria-label")
   }
-  const elements = async () => Number((await demo.locator(".els").textContent()).replaceAll(",", ""))
-  const toggle = demo.locator(".pill [data-do=changes]")
-  const count = () => toggle.textContent()
+  const elements = () => site.evaluate(() => document.body.getElementsByTagName("*").length)
   // Every part of the demo's own interface that shows now.
   const chrome = () =>
     page.evaluate(() =>
@@ -60,49 +56,38 @@ async function open(width, height = 800, search = "") {
         el.getBoundingClientRect().toJSON(),
       ),
     )
-  return { page, site, demo, errors, box, click, current, elements, toggle, count, chrome }
+  return { page, site, demo, errors, box, click, current, elements, chrome }
 }
 
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-const TWO_DECIMALS = /^\d+\.\d{2}$/
-const waitForReadout = (page) =>
-  page.waitForFunction(
-    (re) => new RegExp(re).test(document.querySelector("movemode-demo").shadowRoot.querySelector(".ms").textContent),
-    TWO_DECIMALS.source,
+
+test("the page shows the whole stack and keeps the pill, with only Move, Undo, Redo and Reset, out of the page's way", async () => {
+  const { page, site, demo, errors, box, click, current, chrome } = await open(1280)
+  // The pill holds exactly four buttons, and nothing else of the demo shows.
+  assert.deepEqual(await demo.locator(".pill button").evaluateAll((els) => els.map((el) => el.dataset.do)), [
+    "move",
+    "undo",
+    "redo",
+    "reset",
+  ])
+  assert.deepEqual(
+    await demo
+      .locator(".pill button")
+      .evaluateAll((els) => els.map((el) => el.textContent.trim() || el.getAttribute("aria-label"))),
+    ["Move", "Undo", "Redo", "Reset"],
   )
+  assert.equal(await demo.locator("#agent, #hint, .readouts").count(), 0)
+  assert.equal(await demo.locator(".confirm").isVisible(), false, "the reset dialog starts closed")
 
-test("the page shows the whole stack, keeps its own interface out of the page's way and writes every edit up for the agent", async () => {
-  const { page, site, demo, errors, box, click, current, toggle, count, chrome } = await open(1280)
-  assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
-  const help = demo.locator(".pill [data-do=help]")
-  await page.keyboard.press("?")
-  assert.ok(await demo.locator("#hint").isVisible())
-  assert.equal(await help.getAttribute("aria-expanded"), "true")
-  await page.keyboard.press("?")
-  assert.ok(await demo.locator("#hint").isHidden(), "? again closes them")
-  await help.click()
-  assert.ok(await demo.locator("#hint").isVisible())
-  await page.keyboard.press("Escape")
-  assert.ok(await demo.locator("#hint").isHidden())
-  await help.click()
-  await demo.getByRole("button", { name: "Close shortcuts" }).click()
-  assert.ok(await demo.locator("#hint").isHidden())
-
-  // The dock has no engine switch and no stress button, and only a pressed toggle is drawn filled.
-  assert.equal(await demo.locator("[data-engine]").count(), 0)
-  assert.equal(await demo.getByRole("button", { name: /^(JS|Rust|Stress)$/ }).count(), 0)
+  // Only a pressed toggle is drawn filled.
   const filled = await page.evaluate(() =>
     [...document.querySelector("movemode-demo").shadowRoot.querySelectorAll(".pill button")]
       .filter((el) => getComputedStyle(el).backgroundColor === "rgb(250, 250, 250)")
-      .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed") ?? el.getAttribute("aria-expanded")}`),
+      .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed")}`),
   )
   assert.deepEqual(filled, ["move:true"])
 
-  // The agent panel starts folded into its toggle, and with the hero heading selected nothing of the demo covers the
-  // heading, the tool's selection bar or its style panel.
-  assert.ok(await demo.locator("#agent").isHidden())
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false")
-  assert.equal(await count(), "Changes 0")
+  // With the hero heading selected nothing of the demo covers the heading, the tool's selection bar or its style panel.
   await click("h1")
   assert.equal(await current(), "h1")
   assert.ok(await site.locator("move-mode .mv-panel").isHidden(), "the style panel starts folded into the bar")
@@ -173,16 +158,10 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await site.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
   assert.equal(await site.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
-  assert.equal(await count(), "Changes 3")
   // Folded again, so the card is only the bar and leaves the stats below free to drag.
   await styleButton.click()
 
-  // Plain pointer moves over the page are timed, with two decimals, on the Rust engine, and so are drags.
-  assert.equal(await demo.locator(".engine").textContent(), "Rust")
-  const r = await box("#features")
-  await page.mouse.move(r.x + 20, r.y + 20)
-  await page.mouse.move(r.x + r.width - 20, r.y + r.height / 2, { steps: 30 })
-  await waitForReadout(page)
+  // Dragging a stat places it freely, and the page is as the tool left it.
   const drag = async (selector, dx = 40, dy = 0) => {
     const r = await box(selector)
     const x = r.x + r.width / 2,
@@ -193,145 +172,91 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
     await page.mouse.up()
   }
   await drag(".stat:nth-child(2)")
-  await waitForReadout(page)
   await drag(".stat:nth-child(3)", 0, 30)
-  await waitForReadout(page)
-  assert.equal(await demo.locator(".engine").textContent(), "Rust")
+  assert.ok(await demo.locator(".pill [data-do=reset]").isEnabled())
 
-  // The panel opens below the pill without moving it, and lists the changes as the agent gets them before the guide.
+  assert.deepEqual(errors, [])
+})
+
+test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the page back", async () => {
+  const { page, site, demo, errors, click } = await open(1280)
+  const reset = demo.locator(".pill [data-do=reset]")
+  const dialog = demo.locator(".confirm")
+  const focused = () =>
+    page.evaluate(() => document.querySelector("movemode-demo").shadowRoot.activeElement?.dataset.do)
+  const h2 = () => site.evaluate(() => document.querySelector("#features h2").style.fontSize)
+  assert.ok(await reset.isDisabled(), "nothing to reset yet")
+
+  await click("#features h2")
+  const style = site.locator("move-mode .mv-bar [data-do=style]")
+  if ((await style.getAttribute("aria-expanded")) !== "true") await style.click()
+  await site.getByLabel("Font size", { exact: true }).fill("20")
+  await page.keyboard.press("Enter")
+  assert.equal(await h2(), "20px")
+  await reset.focus()
+  assert.ok(await reset.isEnabled())
+
+  // It opens below the pill, centred on it, names itself and its note, and starts on Reset.
+  await reset.click()
+  await dialog.waitFor()
+  assert.equal(await dialog.getAttribute("role"), "alertdialog")
+  assert.equal(await dialog.getByRole("heading").textContent(), "Reset all changes?")
+  assert.equal(await dialog.locator("#confirm-note").textContent(), "This undoes every edit on the page.")
+  assert.deepEqual(await dialog.locator("button").allTextContents(), ["Cancel", "Reset"])
+  assert.equal(await focused(), "confirm")
   const pill = await demo.locator(".pill").boundingBox()
-  await toggle.click()
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true")
-  const panel = await demo.locator("#agent").boundingBox()
-  assert.deepEqual(await demo.locator(".pill").boundingBox(), pill)
-  assert.ok(
-    panel.width <= 420 && panel.height <= 480 && panel.y >= pill.y + pill.height && panel.y + panel.height <= 800,
-    JSON.stringify(panel),
-  )
-  const rows = demo.locator(".changes li")
-  const lines = await rows.locator("pre").allTextContents()
-  assert.equal(lines.length, 5, lines.join("\n"))
-  lines.forEach((line, i) => assert.ok(line.startsWith(`${i + 1}. Element: `), line))
-  for (const part of ["Formatting:", "Duplicated:", "Style: font-size", "Placed freely:"])
-    assert.ok(
-      lines.some((line) => line.includes(part)),
-      part,
-    )
-  assert.ok(
-    await rows
-      .last()
-      .evaluate(
-        (row) =>
-          !!(row.compareDocumentPosition(row.getRootNode().querySelector(".guide")) & Node.DOCUMENT_POSITION_FOLLOWING),
-      ),
-    "the guide comes after the changes",
-  )
-  assert.ok(await demo.locator(".guide pre").isHidden(), "the guide starts folded")
+  const box = await dialog.boundingBox()
+  assert.ok(box.y >= pill.y + pill.height, JSON.stringify({ box, pill }))
+  assert.ok(Math.abs(box.x + box.width / 2 - (pill.x + pill.width / 2)) <= 1, JSON.stringify({ box, pill }))
 
-  // A change opens to its before and after pictures and a note, which travels with it.
-  const first = rows.first()
-  await first.getByRole("button", { name: "Before and after, and a note, for change 1" }).click()
-  await page.waitForFunction(
-    () => {
-      const shots = document
-        .querySelector("movemode-demo")
-        .shadowRoot.querySelectorAll(".changes li:first-child canvas")
-      return shots.length === 2 && [...shots].every((shot) => shot.width > 0 && shot.height > 0)
-    },
-    undefined,
-    { timeout: 15_000 },
-  )
-  for (const shot of await first.locator("canvas").all()) {
-    const r = await shot.boundingBox()
-    assert.ok(r.width > 0 && r.height > 0, JSON.stringify(r))
-  }
-  await first.getByRole("textbox", { name: "Note for the agent on change 1" }).fill("Keep it bold on phones too")
-  assert.ok((await first.locator("pre").textContent()).endsWith("\n   Reviewer's note: Keep it bold on phones too"))
+  // Cancel keeps the edit and gives focus back to Reset.
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  assert.ok(await dialog.isHidden())
+  assert.equal(await h2(), "20px")
+  assert.equal(await focused(), "reset")
 
-  // Escape folds the panel and puts focus back on its toggle.
+  // So does Escape.
+  await reset.click()
+  await dialog.waitFor()
   await page.keyboard.press("Escape")
-  assert.ok(await demo.locator("#agent").isHidden())
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false")
-  assert.equal(
-    await page.evaluate(() => document.querySelector("movemode-demo").shadowRoot.activeElement?.dataset.do),
-    "changes",
-  )
+  assert.ok(await dialog.isHidden())
+  assert.equal(await h2(), "20px")
+  assert.equal(await focused(), "reset")
 
-  // Copy for agent copies the guide, then the changes with the note, and says so in place.
-  const copyButton = demo.locator("[data-do=copy]")
-  const width = (await copyButton.boundingBox()).width
-  await copyButton.click()
-  const text = await page.evaluate(() => navigator.clipboard.readText())
-  assert.ok(text.startsWith("5 changes made in Move"), text)
-  assert.ok(text.includes("\n\n1. Element: "))
-  assert.ok(text.includes("Reviewer's note: Keep it bold on phones too"))
-  for (const part of ["Formatting:", "Duplicated:", "Style: font-size", "Placed freely:"])
-    assert.ok(text.includes(part), part)
-  assert.equal(await copyButton.locator(".stack>span:not([hidden])").textContent(), "Copied")
-  assert.equal((await copyButton.boundingBox()).width, width)
-
+  // Reset undoes every edit and closes the dialog.
+  await reset.click()
+  await dialog.getByRole("button", { name: "Reset" }).click()
+  assert.ok(await dialog.isHidden())
+  assert.equal(await h2(), "")
+  assert.ok(await reset.isDisabled())
   assert.deepEqual(errors, [])
 })
 
-test("Copy for agent looks like the other dock buttons at rest and while the pointer is away", async () => {
-  const { page, demo, errors } = await open(1280)
-  const style = (selector) =>
-    page.evaluate((s) => {
-      const css = getComputedStyle(document.querySelector("movemode-demo").shadowRoot.querySelector(s))
-      return { background: css.backgroundColor, color: css.color }
-    }, selector)
-  const copy = await style(".pill [data-do=copy]")
-  assert.notEqual(copy.background, "rgb(250, 250, 250)")
-  assert.deepEqual(copy, await style(".pill [data-do=reset]"))
-  assert.equal(await demo.locator("[data-do=copy] .stack>span:not([hidden])").textContent(), "Copy for agent")
-  assert.deepEqual(errors, [])
-})
-
-test("?stress opens the page with 5,000 more elements, timed on the Rust engine, and the dock has no button for it", async () => {
+test("?stress opens the page with 5,000 more elements, and the dock has no button for it", async () => {
   const plain = await open(1280)
   const normal = await plain.elements()
   await plain.page.close()
-  const { page, site, demo, errors, elements, box } = await open(1280, 800, "?stress")
+  const { site, demo, errors, elements, box, page } = await open(1280, 800, "?stress")
   assert.equal(await site.evaluate(() => document.querySelectorAll("[data-stress] *").length), 5000)
-  await page.waitForFunction(
-    (n) =>
-      Number(document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", "")) >
-      n + 5000,
-    normal,
-  )
   assert.ok((await elements()) >= normal + 5000)
   const r = await box("[data-stress] > :nth-child(3)")
   await page.mouse.move(r.x + 4, r.y + 4)
   await page.mouse.move(r.x + r.width - 4, r.y + r.height - 4, { steps: 20 })
-  await waitForReadout(page)
-  assert.equal(await demo.locator(".engine").textContent(), "Rust")
   assert.equal(await demo.getByRole("button", { name: "Stress" }).count(), 0)
   assert.deepEqual(errors, [])
 })
 
-test("at 390px the pill, the agent sheet and the style sheet stay inside the viewport", async () => {
-  const { page, site, demo, errors, click, toggle } = await open(390)
+test("at 390px the pill, the reset dialog and the style sheet stay inside the viewport", async () => {
+  const { page, site, demo, errors, click } = await open(390)
   const inside = async (locator) => {
     const r = await locator.boundingBox()
     assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 800, JSON.stringify(r))
     return r
   }
-  assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
-  await page.keyboard.press("?")
-  assert.ok(await demo.locator("#hint").isVisible())
-  await page.keyboard.press("Escape")
-  assert.ok(await demo.locator("#hint").isHidden())
   const pill = await inside(demo.locator(".pill"))
   assert.ok(pill.height <= 96, JSON.stringify(pill))
   for (const button of await demo.locator(".pill button").all())
     assert.ok((await button.boundingBox()).height >= 28, await button.getAttribute("data-do"))
-
-  // The agent panel is a sheet below the pill.
-  await toggle.click()
-  const sheet = await inside(demo.locator("#agent"))
-  assert.ok(sheet.width >= 370 && sheet.y >= pill.y + pill.height, JSON.stringify({ sheet, pill }))
-  await page.keyboard.press("Escape")
-  assert.ok(await demo.locator("#agent").isHidden())
 
   // The style panel is a sheet at the bottom of the page's frame, which starts below the pill.
   await click("h1")
@@ -341,6 +266,15 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
   assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, frame.y + frame.height])
   assert.ok(styles.y >= pill.y + pill.height, JSON.stringify({ styles, pill }))
   assert.equal(await site.evaluate(() => document.documentElement.scrollWidth), 390)
+
+  // The reset dialog, with an edit to reset, sits below the pill and inside the viewport.
+  await site.getByLabel("Font size", { exact: true }).fill("20")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Escape")
+  await demo.locator(".pill [data-do=reset]").click()
+  const sheet = await inside(demo.locator(".confirm"))
+  assert.ok(sheet.y >= pill.y + pill.height, JSON.stringify({ sheet, pill }))
+  await page.keyboard.press("Escape")
   assert.deepEqual(errors, [])
 })
 
