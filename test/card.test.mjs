@@ -23,7 +23,7 @@ const open = async (page) => {
   await page.frames()[1].locator(".mv-bar [data-do=style]").click()
 }
 
-test("the three moves sit bare right above the card, left-aligned within 2px, closed and open", async () => {
+test("the three moves sit in a round chip right above the card, left-aligned within 2px, closed and open", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(40, 15)
     await read(() => window.tool.select(document.querySelector("#p1")))
@@ -31,21 +31,29 @@ test("the three moves sit bare right above the card, left-aligned within 2px, cl
     await open(page)
     for (const shown of [closed, await boxes(read)]) {
       assert.ok(Math.abs(shown.nav.left - shown.card.left) <= 2, JSON.stringify(shown))
-      assert.ok(shown.card.top - shown.nav.bottom >= 3 && shown.card.top - shown.nav.bottom <= 5, JSON.stringify(shown))
-      assert.ok(shown.nav.width <= 64 && shown.nav.height <= 20, "small")
+      assert.ok(
+        shown.card.top - shown.nav.bottom >= 3 && shown.card.top - shown.nav.bottom <= 4.5,
+        JSON.stringify(shown),
+      )
     }
     const look = await read(() => {
       const root = document.querySelector("my-review").shadowRoot
-      const nav = getComputedStyle(root.querySelector(".mv-nav"))
+      const nav = root.querySelector(".mv-nav")
+      const style = getComputedStyle(nav)
       return {
-        bg: nav.backgroundColor,
-        border: nav.borderTopWidth,
-        shadow: nav.boxShadow,
-        blur: nav.backdropFilter,
+        bg: style.backgroundColor,
+        border: style.borderTopWidth,
+        radius: parseFloat(style.borderTopLeftRadius),
+        height: nav.getBoundingClientRect().height,
+        filter: style.filter,
         inside: root.querySelectorAll(".mv-card [data-do=parent]").length,
       }
     })
-    assert.deepEqual(look, { bg: "rgba(0, 0, 0, 0)", border: "0px", shadow: "none", blur: "none", inside: 0 })
+    assert.notEqual(look.bg, "rgba(0, 0, 0, 0)")
+    assert.equal(look.border, "1px")
+    assert.ok(look.radius >= look.height / 2, JSON.stringify(look))
+    assert.equal(look.filter, "none")
+    assert.equal(look.inside, 0)
   })
 })
 
@@ -110,8 +118,54 @@ test("the closed row keeps within 10px of the box while the page scrolls", async
         await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
       }, y)
       const { bar, el } = await boxes(read)
-      const gap = bar.bottom <= el.top ? el.top - bar.bottom : bar.top - el.bottom
+      // Placed for the open panel: above or below the box, or beside it when the whole panel only fits there.
+      const beside = bar.left >= el.right || bar.right <= el.left
+      const gap = beside
+        ? Math.max(bar.left - el.right, el.left - bar.right)
+        : bar.bottom <= el.top
+          ? el.top - bar.bottom
+          : bar.top - el.bottom
       assert.ok(gap >= 0 && gap <= 10, `scrolled ${y}: ${JSON.stringify({ bar, el })}`)
     }
   }, TALL)
+})
+
+test("opening and closing the style panel moves no corner of the card", async () => {
+  await withFrame(async ({ page, read }) => {
+    for (const [width, height] of [
+      [1280, 800],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await page.evaluate((h) => (document.querySelector("iframe").style.height = `${h}px`), height)
+      for (const selector of ["#p1", "#row", "#b", "#p1 + *"]) {
+        await read(() => window.tool.select(null))
+        await read((s) => window.tool.select(document.querySelector(s) ?? document.querySelector("#p1")), selector)
+        const anchor = async () => {
+          const shown = await boxes(read, "#p1")
+          const left = await read(() =>
+            document.querySelector("my-review").shadowRoot.querySelector(".mv-card").hasAttribute("data-left"),
+          )
+          return {
+            x: left ? shown.card.right : shown.card.left,
+            y: shown.up ? shown.card.bottom : shown.card.top,
+            shown,
+          }
+        }
+        const before = await anchor()
+        await open(page)
+        const after = await anchor()
+        const body = await read(() => {
+          const b = document.querySelector("my-review").shadowRoot.querySelector(".mv-panel-body")
+          return b.scrollHeight - b.clientHeight
+        })
+        const tag = `${selector} ${width}x${height} ${JSON.stringify([before, after])}`
+        assert.ok(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1, tag)
+        assert.ok(body <= 0, `scrolls ${tag}`)
+        await open(page)
+        const closed = await anchor()
+        assert.ok(Math.abs(closed.x - before.x) <= 1 && Math.abs(closed.y - before.y) <= 1, `closing ${tag}`)
+      }
+    }
+  })
 })
