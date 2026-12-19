@@ -31,10 +31,40 @@ const tool = mountMove({
   onLeave: () => tool.stop(),
 })
 
-document.querySelector("#move")?.addEventListener("click", () => tool.start())
+document.querySelector("#design")?.addEventListener("click", () => tool.start())
 ```
 
-While on, clicks select elements instead of firing page links and buttons. `stop()` turns it off while keeping edits on the page; `unmount()` stops it and removes `<move-mode>`.
+While on (Design), clicks select elements instead of firing page links and buttons. `stop()` turns it off while keeping edits on the page; `unmount()` stops it and removes `<move-mode>`.
+
+## Add the dock
+
+If you do not want to build a toggle, pass `dock`:
+
+```ts [review.ts]
+const tool = mountMove({ dock: true })
+// or: mountMove({ dock: { at: "bottom", document: frame.contentDocument } })
+```
+
+| Option       | Meaning                                                                      |
+| ------------ | ---------------------------------------------------------------------------- |
+| `dock: true` | The dock with its default placement                                          |
+| `at`         | `"top"` or `"bottom"` of the page                                            |
+| `document`   | The document the dock goes in and listens for keys on, for a page in a frame |
+
+The dock shows a **Design** toggle (key `D`). With a dock the tool starts off and the toggle starts and stops it; `start()` and `stop()` keep the toggle in sync, and Escape with nothing selected turns it off. While Design is on, **Undo**, **Redo** and **Reset** appear right next to the toggle, on the page side: below it when the dock is at the top, above it when it is at the bottom. Reset asks for confirmation.
+
+## Rust engine
+
+Snapping and the selection box repeat their geometry on every pointer move. `movemode/engine` runs it in WebAssembly built from Rust, with the same results as the JavaScript default.
+
+```ts [review.ts]
+import { createEngine, ENGINE_WASM } from "movemode/engine"
+
+const tool = mountMove({ engine: await createEngine(ENGINE_WASM) })
+tool.useEngine(null) // back to JavaScript
+```
+
+`createMoveTool` takes the same `engine` option, and `tool.useEngine(engine | null)` switches at any time. `createJsEngine()` is the JavaScript version.
 
 ## Track state
 
@@ -86,4 +116,4 @@ move-mode {
 | `--guide`   | Alignment guides, pink by default   |
 | `--sf`      | Edge around the drop line           |
 
-The element toolbar is a dark pill on light and dark pages. Its `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.
+The card is a dark card on light and dark pages. Its `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.
