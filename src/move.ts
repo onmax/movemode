@@ -2117,6 +2117,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     return edgesFor
   }
+  /** The sides a spacing drag edits: all four with Shift, just this one with Alt, else the equal ones as of `band`. */
+  function linkedSides(band: number[], side: Side, shift = false, alt = false) {
+    if (shift || (!alt && band.every((n) => n === band[0]))) return [0, 1, 2, 3]
+    return alt || band[side] !== band[(side + 2) % 4] ? [side] : [side, (side + 2) % 4]
+  }
   const canvasOn = () => !!selected && !peers.length && !editing && !drag && !marquee && !gesture
   function handlesOf(r: DOMRect) {
     const cx = r.left + r.width / 2,
@@ -2245,8 +2250,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const out = (side === 0 || side === 3 ? -1 : 1) * (side % 2 ? dx : dy)
       const was = (kind === "padding" ? edges.pad : edges.margin)[side]!
       const value = Math.max(0, Math.round(was + (kind === "padding" ? -out : out)))
-      const sides = shift ? [0, 1, 2, 3] : alt ? [side, (side + 2) % 4] : [side]
-      for (const s of sides) set(`${kind}-${SIDES[s]}`, value)
+      for (const s of linkedSides(kind === "padding" ? edges.pad : edges.margin, side, shift, alt))
+        set(`${kind}-${SIDES[s]}`, value)
     }
     surface.style.cursor = cursorOf(z)
     edgesFor = panelFor = barFor = null
@@ -2290,7 +2295,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (z && z.kind !== "size") {
       const { pad, border, margin } = edges
       const band = z.kind === "padding" ? pad : margin
-      const sides = live?.shift ? [0, 1, 2, 3] : live?.alt ? [z.side, (z.side + 2) % 4] : [z.side]
+      const sides = linkedSides(
+        z.kind === "padding" ? (live?.edges ?? edges).pad : (live?.edges ?? edges).margin,
+        z.side,
+        live?.shift,
+        live?.alt,
+      )
       // Padding sits inside the border, margin outside the border box.
       const [t, rt, b, l]: [number, number, number, number] =
         z.kind === "padding"
