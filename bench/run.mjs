@@ -1,6 +1,6 @@
 // A repeatable benchmark: `pnpm bench` builds, then drives the built tool on a large page in Chromium.
 // `--runs 5` sets how many fresh pages to median over, `--json file` saves the numbers, `--against file` compares.
-// `--engine wasm` gives the tool the Rust engine (default `js`, none), `--elements 50000` grows the page to about that.
+// `--engine wasm` gives the tool the Rust engine (the default; pass `--engine js` for plain JS), `--elements 50000` grows the page to about that.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -16,7 +16,7 @@ const { values: args } = parseArgs({
     runs: { type: "string", default: "5" },
     json: { type: "string" },
     against: { type: "string" },
-    engine: { type: "string", default: "js" },
+    engine: { type: "string", default: "wasm" },
     elements: { type: "string" },
   },
 })

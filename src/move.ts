@@ -22,7 +22,7 @@ export type MoveEnv = MoveEvents & {
   labelOf: (element: Element) => string
   /** False for your own interface, so that it can't be selected. */
   isPage: (element: Element) => boolean
-  /** Snapping and the marquee run their geometry here, such as the Rust engine from `movemode/engine`. Same results. */
+  /** The geometry engine, such as the Rust WebAssembly engine from `movemode/engine`. */
   engine?: MoveEngine
   /** False leaves out the style panel and its bar button, for a host that draws its own with `setStyle`. */
   panel?: boolean
@@ -47,7 +47,7 @@ export type MoveTool = {
   changes: () => MoveEntry[]
   /** Show the page as it was published while `read` runs, for a screenshot. */
   published: <T>(read: () => Promise<T>) => Promise<T>
-  /** Run snapping and the marquee through this engine from now on, or in plain JavaScript with `null`. */
+  /** Run geometry through this engine from now on, or in plain JavaScript with `null`. */
   useEngine: (engine: MoveEngine | null) => void
   /**
    * Set one CSS property inline on an element as one undo step, as the style panel does. Ignores an invalid value,
@@ -65,9 +65,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     parent: Element
     before: Element | null
     line: { x: number; y: number; w: number; h: number }
-    far: number
+    farSq: number
+    parentRect?: DOMRect
   }
-  type Guide = { edge: MoveEdge; toEdge: MoveEdge; to: Element; at: number; from: number; till: number }
+  type Guide = {
+    edge: MoveEdge
+    toEdge: MoveEdge
+    to: Element
+    at: number
+    from: number
+    till: number
+    toRect?: [number, number, number, number]
+  }
   type Spot = { dx: number; dy: number; aligned: Guide[]; over: Element | null }
   type Op = {
     batch?: symbol
@@ -155,11 +164,57 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let peers: Element[] = []
   let marquee: {
     box: DOMRect
-    hits: Element[]
+    hits: number[]
     candidates: { el: Element; rect: DOMRect }[]
     packed?: { rects: Float64Array; out: Uint32Array }
   } | null = null
   let engine = env.engine ?? null
+  // Preallocated scratch buffers shared across pointer moves to avoid per-frame allocations.
+  const snapRects = new Float64Array(200 * 5)
+  const snapOut = new Float64Array(14)
+  const slotOut = new Float64Array(7)
+  let chainRects = new Float64Array(64 * 5)
+  const resizeOut = new Float64Array(5)
+  const placeIn = new Float64Array(20)
+  const placeOut = new Float64Array(7)
+  let surfaceCursor = ""
+  const setCursor = (c: string) => {
+    if (surfaceCursor !== c) surface.style.cursor = surfaceCursor = c
+  }
+  let selRect: { el: Element; rev: number; rect: DOMRect } | null = null
+  const selectedRect = (el: Element) => {
+    if (selRect?.el === el && selRect.rev === rev) return selRect.rect
+    const rect = el.getBoundingClientRect()
+    selRect = { el, rev, rect }
+    return rect
+  }
+  type DragSlotEntry = {
+    els: Element[]
+    rects: Float64Array
+    count: number
+    parentRect: DOMRect
+    flexRow: boolean
+  }
+  let dragCache: {
+    slots: Map<Element, DragSlotEntry>
+    boxes: Map<Element, DOMRect | null>
+    snapBase: { tos: Element[]; set: Set<Element>; count: number } | null
+    snapPicked: Element | null | undefined
+    snapTos: Element[]
+    snapCount: number
+  } | null = null
+  const resetDragCache = () => {
+    dragCache = drag
+      ? {
+          slots: new Map(),
+          boxes: new Map(),
+          snapBase: null,
+          snapPicked: undefined,
+          snapTos: [],
+          snapCount: 0,
+        }
+      : null
+  }
   let batch: symbol | undefined
   let press: { x: number; y: number; el: Element | null; under: Element | null; mouse: boolean } | null = null
   let drag: {
@@ -209,8 +264,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     el.getAttribute("style")
     el.removeAttribute("style")
   }
-  const ownsText = (el: Element) =>
-    Array.from(el.childNodes).some((node) => node.nodeType === 3 && node.nodeValue?.trim())
+  const ownsText = (el: Element) => {
+    for (let node = el.firstChild; node; node = node.nextSibling)
+      if (node.nodeType === 3 && node.nodeValue?.trim()) return true
+    return false
+  }
   const nameOf = (el: Element) => {
     const classes = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : []
     return el.tagName.toLowerCase() + (el.id ? `#${el.id}` : "") + classes.map((name) => `.${name}`).join("")
@@ -241,9 +299,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   const inlineText = (el: Element) => !REPLACED.test(el.tagName) && getComputedStyle(el).display === "inline"
   function pick(x: number, y: number, skip?: Element) {
-    let el = doc.elementsFromPoint(x, y).find((hit) => env.isPage(hit) && !skip?.contains(hit)) ?? null
+    const hits = doc.elementsFromPoint(x, y)
+    let el: Element | null = null
+    for (let i = 0, len = hits.length; i < len; i++) {
+      const hit = hits[i]!
+      if (env.isPage(hit) && !skip?.contains(hit)) {
+        el = hit
+        break
+      }
+    }
     if (!movable(el)) return null
-    el = el.closest("svg") ?? el
+    if (el.namespaceURI === "http://www.w3.org/2000/svg") el = el.closest("svg") ?? el
     while (el.parentElement && el.parentElement !== doc.body && inlineText(el) && ownsText(el.parentElement))
       el = el.parentElement
     return el
@@ -262,113 +328,262 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return !REPLACED.test(into) && parent.children.length > 0 && !ownsText(parent)
   }
 
-  function among(parent: Element, el: Element, x: number, y: number): Slot {
+  function slotJs(
+    rects: Float64Array,
+    count: number,
+    pLeft: number,
+    pTop: number,
+    pRight: number,
+    pBottom: number,
+    x: number,
+    y: number,
+    leadX: number,
+    leadY: number,
+    flexRow: boolean,
+    out: Float64Array,
+  ) {
+    if (count === 0) {
+      out[0] = -1
+      out[1] = 0
+      out[2] = pLeft + 4
+      out[3] = pTop + 4
+      out[4] = Math.max(8, pRight - pLeft - 8)
+      out[5] = 2
+      out[6] = 0
+      return
+    }
+    let bestIdx = 0,
+      bestSq = Infinity
+    for (let n = 0; n < count; n++) {
+      const k = n * 5
+      const dx = Math.max(rects[k]! - x, 0, x - rects[k + 2]!)
+      const dy = Math.max(rects[k + 1]! - y, 0, y - rects[k + 3]!)
+      const d = dx * dx + dy * dy
+      if (d < bestSq) {
+        bestSq = d
+        bestIdx = n
+        if (d === 0) break
+      }
+    }
+    const bk = bestIdx * 5
+    const bl = rects[bk]!,
+      bt = rects[bk + 1]!,
+      br = rects[bk + 2]!,
+      bb = rects[bk + 3]!
+    const bh = bb - bt
+    const beside = (idx: number) => {
+      if (idx < 0 || idx >= count) return false
+      const k = idx * 5
+      const ot = rects[k + 1]!,
+        ob = rects[k + 3]!
+      return Math.min(ob, bb) - Math.max(ot, bt) > Math.min(ob - ot, bh) / 2
+    }
+    const prevIdx = bestIdx - 1
+    const nextIdx = bestIdx + 1 < count ? bestIdx + 1 : -1
+    const across = beside(prevIdx) || beside(nextIdx) || (prevIdx < 0 && nextIdx < 0 && flexRow)
+    const mid = (idx: number) => {
+      const k = idx * 5
+      return across ? rects[k]! + (rects[k + 2]! - rects[k]!) / 2 : rects[k + 1]! + (rects[k + 3]! - rects[k + 1]!) / 2
+    }
+    const midBox = mid(bestIdx)
+    const first = (across ? x : y) < midBox
+    const aligned = (idx: number) => idx >= 0 && (!across || beside(idx))
+    const reversed = aligned(nextIdx) ? mid(nextIdx) < midBox : aligned(prevIdx) ? mid(prevIdx) > midBox : false
+    const domBefore = first !== reversed
+    const sideIdx = domBefore ? prevIdx : nextIdx
+    const edge = across ? (first ? bl : br) : first ? bt : bb
+    let gap: number | null = null
+    if (aligned(sideIdx)) {
+      const sk = sideIdx * 5
+      gap = first ? (across ? rects[sk + 2]! : rects[sk + 3]!) : across ? rects[sk]! : rects[sk + 1]!
+    }
+    const at = gap !== null && (first ? gap <= edge : gap >= edge) ? (gap + edge) / 2 : edge + (first ? -4 : 4)
+    const later = (idx: number) => {
+      if (idx < 0 || idx >= count) return false
+      const k = idx * 5
+      return rects[k + 1]! >= bb - 1 || (across && beside(idx) && rects[k]! >= br - 1)
+    }
+    let hasLater = first || later(nextIdx) || later(prevIdx)
+    if (!hasLater) {
+      const skipStart = Math.max(0, bestIdx - 1)
+      const skipEnd = Math.min(count - 1, bestIdx + 1)
+      for (let n = 0; n < count; n++) {
+        if (n >= skipStart && n <= skipEnd) {
+          n = skipEnd
+          continue
+        }
+        if (later(n)) {
+          hasLater = true
+          break
+        }
+      }
+    }
+    const ldx = across ? Math.max(0, leadX - br) : Math.max(bl - x, 0, x - br)
+    const ldy = across ? Math.max(bt - y, 0, y - bb) : Math.max(0, leadY - bb)
+    const landingSq = ldx * ldx + ldy * ldy
+    out[0] = bestIdx
+    out[1] = domBefore ? 1 : 0
+    out[2] = across ? at - 1 : bl
+    out[3] = across ? bt : at - 1
+    out[4] = across ? 2 : br - bl
+    out[5] = across ? bb - bt : 2
+    out[6] = !hasLater ? Math.min(bestSq, landingSq) : bestSq
+  }
+
+  function containerJs(rects: Float64Array, count: number, x: number, y: number) {
+    for (let i = 0; i < count; i++) {
+      const k = i * 5
+      const l = rects[k]!,
+        t = rects[k + 1]!,
+        r = rects[k + 2]!,
+        b = rects[k + 3]!,
+        flags = rects[k + 4]!
+      const edge = Math.min(12, (r - l) / 4, (b - t) / 4)
+      const inner = x > l + edge && x < r - edge && y > t + edge && y < b - edge
+      const acceptsSelf = (flags & 1) !== 0
+      const outside = (flags & 2) !== 0
+      if (acceptsSelf && (inner || !outside)) return i * 2
+      if (outside) return i * 2 + 1
+    }
+    return -1
+  }
+
+  function dragBoxOf(node: Element): DOMRect | null {
+    if (dragCache) {
+      const hit = dragCache.boxes.get(node)
+      if (hit !== undefined) return hit
+      const box = visibleBox(node)
+      dragCache.boxes.set(node, box)
+      return box
+    }
+    return visibleBox(node)
+  }
+
+  function slotEntry(parent: Element, el: Element): DragSlotEntry {
+    const cached = dragCache?.slots.get(parent)
+    if (cached) return cached
     const children = parent.children,
       len = children.length
-    const boxOf = (child: Element) => (child === el || !env.isPage(child) ? null : visibleBox(child))
-    const far = (b: DOMRect) => Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom))
-    let bestIdx = -1,
-      bestBox: DOMRect | null = null,
-      best = Infinity
+    const els: Element[] = []
+    const boxes: DOMRect[] = []
     for (let n = 0; n < len; n++) {
-      const child = children[n]!,
-        b = boxOf(child)
-      if (!b) continue
-      const d = far(b)
-      if (d >= best || outOfFlow(child)) continue
-      best = d
-      bestIdx = n
-      bestBox = b
-      if (!d) break
+      const child = children[n]!
+      if (child === el || !env.isPage(child)) continue
+      const b = dragBoxOf(child)
+      if (!b || outOfFlow(child)) continue
+      els.push(child)
+      boxes.push(b)
     }
-    if (bestIdx < 0) {
-      const box = parent.getBoundingClientRect()
-      return {
-        parent,
-        before: null,
-        line: { x: box.left + 4, y: box.top + 4, w: Math.max(8, box.width - 8), h: 2 },
-        far: 0,
-      }
+    const count = els.length
+    const rects = new Float64Array(count * 5)
+    for (let i = 0; i < count; i++) {
+      const b = boxes[i]!,
+        k = i * 5
+      rects[k] = b.left
+      rects[k + 1] = b.top
+      rects[k + 2] = b.right
+      rects[k + 3] = b.bottom
     }
-    const kid = children[bestIdx]!,
-      box = bestBox!
-    const find = (from: number, dir: -1 | 1): [DOMRect | undefined, number] => {
-      for (let n = from; n >= 0 && n < len; n += dir) {
-        const b = boxOf(children[n]!)
-        if (b && !outOfFlow(children[n]!)) return [b, n]
-      }
-      return [undefined, dir > 0 ? len : -1]
+    const parentRect = dragBoxOf(parent) ?? parent.getBoundingClientRect()
+    const flexRow = count === 1 && layoutOf(parent).startsWith("flex row")
+    const entry: DragSlotEntry = { els, rects, count, parentRect, flexRow }
+    dragCache?.slots.set(parent, entry)
+    return entry
+  }
+
+  function among(parent: Element, el: Element, x: number, y: number): Slot {
+    const { els, rects, count, parentRect, flexRow } = slotEntry(parent, el)
+    const leadX = drag ? drag.origin.x + x - drag.startX : parentRect.right
+    const leadY = drag ? drag.origin.y + y - drag.startY : parentRect.bottom
+    if (engine && count <= engine.capacity)
+      engine.slot(
+        rects,
+        count,
+        parentRect.left,
+        parentRect.top,
+        parentRect.right,
+        parentRect.bottom,
+        x,
+        y,
+        leadX,
+        leadY,
+        flexRow,
+        slotOut,
+      )
+    else
+      slotJs(
+        rects,
+        count,
+        parentRect.left,
+        parentRect.top,
+        parentRect.right,
+        parentRect.bottom,
+        x,
+        y,
+        leadX,
+        leadY,
+        flexRow,
+        slotOut,
+      )
+    const bestIdx = slotOut[0]!
+    let before: Element | null = null
+    if (bestIdx >= 0) {
+      const kid = els[bestIdx]!
+      before = slotOut[1]! ? kid : kid.nextElementSibling
+      if (before === el) before = el.nextElementSibling
     }
-    const [prev, prevIdx] = find(bestIdx - 1, -1)
-    const [next, nextIdx] = find(bestIdx + 1, 1)
-    const beside = (other?: DOMRect) =>
-      !!other &&
-      Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > Math.min(other.height, box.height) / 2
-    const across = beside(prev) || beside(next) || (!prev && !next && layoutOf(parent).startsWith("flex row"))
-    const mid = (b: DOMRect) => (across ? b.left + b.width / 2 : b.top + b.height / 2)
-    const first = (across ? x : y) < mid(box)
-    const aligned = (other?: DOMRect) => !!other && (!across || beside(other))
-    const reversed = aligned(next) ? mid(next!) < mid(box) : aligned(prev) ? mid(prev!) > mid(box) : false
-    const domBefore = first !== reversed
-    let before = domBefore ? kid : kid.nextElementSibling
-    if (before === el) before = el.nextElementSibling
-    const side = domBefore ? prev : next
-    const edge = across ? (first ? box.left : box.right) : first ? box.top : box.bottom
-    const gap = aligned(side) ? (first ? (across ? side!.right : side!.bottom) : across ? side!.left : side!.top) : null
-    const at = gap !== null && (first ? gap <= edge : gap >= edge) ? (gap + edge) / 2 : edge + (first ? -4 : 4)
-    const later = (other: DOMRect) =>
-      other.top >= box.bottom - 1 || (across && beside(other) && other.left >= box.right - 1)
-    let hasLater = first || (!!next && later(next)) || (!!prev && later(prev))
-    for (let n = 0; !hasLater && n < len; n++) {
-      if (n >= prevIdx && n <= nextIdx) n = nextIdx
-      else {
-        const b = boxOf(children[n]!)
-        if (b && later(b) && !outOfFlow(children[n]!)) hasLater = true
-      }
-    }
-    const lead = drag
-      ? { x: drag.origin.x + x - drag.startX, y: drag.origin.y + y - drag.startY }
-      : { x: box.right, y: box.bottom }
-    const landing = Math.hypot(
-      across ? Math.max(0, lead.x - box.right) : Math.max(box.left - x, 0, x - box.right),
-      across ? Math.max(box.top - y, 0, y - box.bottom) : Math.max(0, lead.y - box.bottom),
-    )
     return {
       parent,
       before,
-      line: across ? { x: at - 1, y: box.top, w: 2, h: box.height } : { x: box.left, y: at - 1, w: box.width, h: 2 },
-      far: !hasLater ? Math.min(best, landing) : best,
+      line: { x: slotOut[2]!, y: slotOut[3]!, w: slotOut[4]!, h: slotOut[5]! },
+      farSq: slotOut[6]!,
+      parentRect,
     }
   }
 
-  const alike = (parent: Element, el: Element) =>
-    Array.from(parent.children).some(
-      (kid) =>
-        kid !== el &&
-        kid.tagName === el.tagName &&
-        (!/^(DIV|SPAN)$/.test(el.tagName) || (el.classList.length > 0 && kid.classList[0] === el.classList[0])),
-    )
+  const alike = (parent: Element, el: Element) => {
+    const tag = el.tagName
+    const needClass = tag === "DIV" || tag === "SPAN"
+    const cls = needClass ? el.classList[0] : undefined
+    if (needClass && !cls) return false
+    for (let kid = parent.firstElementChild; kid; kid = kid.nextElementSibling)
+      if (kid !== el && kid.tagName === tag && (!needClass || kid.classList[0] === cls)) return true
+    return false
+  }
   function slotAt(x: number, y: number, el: Element, deep: boolean, picked: Element | null): Slot | null {
     const chain: Element[] = []
     for (let node: Element | null = picked ?? doc.body; node && node !== doc.documentElement; node = node.parentElement)
       chain.push(node)
-    const home =
-      !deep &&
-      chain.find((node) => env.isPage(node) && (node === el.parentElement || (accepts(node, el) && alike(node, el))))
-    if (home) return among(home, el, x, y)
-    for (const node of chain) {
-      const box = node.getBoundingClientRect()
-      const edge = Math.min(12, box.width / 4, box.height / 4)
-      const inner = x > box.left + edge && x < box.right - edge && y > box.top + edge && y < box.bottom - edge
-      const outside = node !== doc.body && !!node.parentElement && accepts(node.parentElement, el)
-      if (accepts(node, el) && (inner || !outside)) return among(node, el, x, y)
-      if (outside) return among(node.parentElement!, el, x, y)
+    if (!deep) {
+      for (const node of chain) {
+        if (env.isPage(node) && (node === el.parentElement || (accepts(node, el) && alike(node, el))))
+          return among(node, el, x, y)
+      }
     }
-    return null
+    const len = chain.length
+    if (len * 5 > chainRects.length) chainRects = new Float64Array(len * 5)
+    for (let i = 0; i < len; i++) {
+      const node = chain[i]!
+      const box = dragBoxOf(node) ?? node.getBoundingClientRect()
+      const acceptsSelf = accepts(node, el)
+      const outside = node !== doc.body && !!node.parentElement && accepts(node.parentElement, el)
+      const k = i * 5
+      chainRects[k] = box.left
+      chainRects[k + 1] = box.top
+      chainRects[k + 2] = box.right
+      chainRects[k + 3] = box.bottom
+      chainRects[k + 4] = (acceptsSelf ? 1 : 0) | (outside ? 2 : 0)
+    }
+    const hit =
+      engine && len <= engine.capacity ? engine.container(chainRects, len, x, y) : containerJs(chainRects, len, x, y)
+    if (hit < 0) return null
+    const node = chain[hit >> 1]!
+    return among(hit & 1 ? node.parentElement! : node, el, x, y)
   }
   const stays = (slot: Slot | null, el: Element) =>
     !slot || (slot.parent === el.parentElement && (slot.before === el || slot.before === el.nextElementSibling))
-  const reorders = (slot: Slot | null, el: Element) => (!!slot && !stays(slot, el) && slot.far <= REACH ? slot : null)
+  const reorders = (slot: Slot | null, el: Element) =>
+    !!slot && !stays(slot, el) && slot.farSq <= REACH * REACH ? slot : null
 
   function snapTo(
     el: Element,
@@ -380,95 +595,179 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   ) {
     const sx = scrollX,
       sy = scrollY
-    const pool = new Map<Element, [boolean, DOMRect]>()
-    const add = (node: Element, deep: number, home: boolean) => {
-      if (pool.size >= 200 || dragPeers.has(node) || node === el || pool.has(node) || !env.isPage(node)) return
-      const r = visibleBox(node)
-      if (!r) return
-      pool.set(node, [home, r])
-      if (deep) for (const kid of node.children) add(kid, deep - 1, home)
-    }
-    for (
-      let node = el.parentElement, up = 0;
-      node && node !== doc.documentElement && up < 3;
-      node = node.parentElement, up++
-    )
-      add(node, 2, !up)
-    if (pool.size < 200)
+    const holder = el.parentElement === doc.body ? null : el.parentElement
+    const resolvedPicked = picked === undefined ? pick(x, y, el) : picked
+    let tos: Element[]
+    let count: number
+
+    if (dragCache) {
+      let base = dragCache.snapBase
+      if (!base) {
+        const baseTos: Element[] = []
+        const baseSet = new Set<Element>()
+        const addBase = (node: Element, deep: number, home: boolean) => {
+          if (baseTos.length >= 200 || dragPeers.has(node) || node === el || baseSet.has(node) || !env.isPage(node))
+            return
+          const r = dragBoxOf(node)
+          if (!r) return
+          const k = baseTos.length * 5
+          snapRects[k] = r.left
+          snapRects[k + 1] = r.top
+          snapRects[k + 2] = r.right
+          snapRects[k + 3] = r.bottom
+          snapRects[k + 4] = (home ? 1 : 0) | (node === holder ? 2 : 0)
+          baseSet.add(node)
+          baseTos.push(node)
+          if (deep)
+            for (let kid = node.firstElementChild; kid; kid = kid.nextElementSibling) addBase(kid, deep - 1, home)
+        }
+        for (
+          let node = el.parentElement, up = 0;
+          node && node !== doc.documentElement && up < 3;
+          node = node.parentElement, up++
+        )
+          addBase(node, 2, !up)
+        base = dragCache.snapBase = { tos: baseTos, set: baseSet, count: baseTos.length }
+        dragCache.snapPicked = undefined
+      }
+      if (base.count >= 200) {
+        tos = base.tos
+        count = base.count
+      } else if (dragCache.snapPicked === resolvedPicked && dragCache.snapCount >= base.count) {
+        tos = dragCache.snapTos
+        count = dragCache.snapCount
+      } else {
+        tos = base.tos.slice()
+        const seen = new Set(base.set)
+        count = base.count
+        const addExtra = (node: Element, deep: number) => {
+          if (count >= 200 || dragPeers.has(node) || node === el || seen.has(node) || !env.isPage(node)) return
+          const r = dragBoxOf(node)
+          if (!r) return
+          const k = count * 5
+          snapRects[k] = r.left
+          snapRects[k + 1] = r.top
+          snapRects[k + 2] = r.right
+          snapRects[k + 3] = r.bottom
+          snapRects[k + 4] = node === holder ? 2 : 0
+          seen.add(node)
+          tos.push(node)
+          count++
+          if (deep) for (let kid = node.firstElementChild; kid; kid = kid.nextElementSibling) addExtra(kid, deep - 1)
+        }
+        for (let node = resolvedPicked, up = 0; node && up < 3; node = node.parentElement, up++) addExtra(node, 1)
+        dragCache.snapPicked = resolvedPicked
+        dragCache.snapTos = tos
+        dragCache.snapCount = count
+      }
+    } else {
+      tos = []
+      const seen = new Set<Element>()
+      count = 0
+      const add = (node: Element, deep: number, home: boolean) => {
+        if (count >= 200 || dragPeers.has(node) || node === el || seen.has(node) || !env.isPage(node)) return
+        const r = visibleBox(node)
+        if (!r) return
+        const k = count * 5
+        snapRects[k] = r.left
+        snapRects[k + 1] = r.top
+        snapRects[k + 2] = r.right
+        snapRects[k + 3] = r.bottom
+        snapRects[k + 4] = (home ? 1 : 0) | (node === holder ? 2 : 0)
+        seen.add(node)
+        tos.push(node)
+        count++
+        if (deep) for (let kid = node.firstElementChild; kid; kid = kid.nextElementSibling) add(kid, deep - 1, home)
+      }
       for (
-        let node = picked === undefined ? pick(x, y, el) : picked, up = 0;
-        node && up < 3;
+        let node = el.parentElement, up = 0;
+        node && node !== doc.documentElement && up < 3;
         node = node.parentElement, up++
       )
-        add(node, 1, false)
+        add(node, 2, !up)
+      if (count < 200)
+        for (let node = resolvedPicked, up = 0; node && up < 3; node = node.parentElement, up++) add(node, 1, false)
+    }
+
     // In viewport pixels, with the edges as 0, 1, 2 for start, center, end: what the engine reports too.
-    type Lead = { to: Element; i: number; j: number; at: number; from: number; till: number; by: number }
+    type Lead = { to: number; i: number; j: number; at: number; from: number; till: number; by: number }
     const guide = (axis: "x" | "y", lead: Lead | null): (Guide & { by: number }) | null => {
       if (!lead) return null
       const across = axis === "x"
       const names: readonly MoveEdge[] = across ? ["left", "center", "right"] : ["top", "middle", "bottom"]
       const s1 = across ? sy : sx
       const { to, i, j, at, from, till, by } = lead
+      const k = to * 5
       return {
         edge: names[i]!,
         toEdge: names[j]!,
-        to,
+        to: tos[to]!,
         at: at + (across ? sx : sy),
         from: from + s1,
         till: till + s1,
         by,
+        toRect: [snapRects[k]!, snapRects[k + 1]!, snapRects[k + 2]!, snapRects[k + 3]!],
       }
     }
-    const holder = el.parentElement === doc.body ? null : el.parentElement
-    const lines = (a: number, b: number) => [a, (a + b) / 2, b]
     const bx = box.x - sx,
       by0 = box.y - sy,
       bx2 = bx + box.w,
       by2 = by0 + box.h
     if (engine) {
-      const tos = [...pool.keys()]
-      const rects = new Float64Array(tos.length * 5)
-      for (const [k, to] of tos.entries()) {
-        const [home, r] = pool.get(to)!
-        rects.set([r.left, r.top, r.right, r.bottom, +home | (to === holder ? 2 : 0)], k * 5)
-      }
-      const out = new Float64Array(14)
-      const found = engine.snap(rects, tos.length, bx, by0, bx2, by2, reach, HOLD, NEAR, out)
+      const found = engine.snap(snapRects, count, bx, by0, bx2, by2, reach, HOLD, NEAR, snapOut)
       const read = (n: number) => {
-        const [to, i, j, at, from, till, by] = out.subarray(n * 7)
-        return found & (1 << n) ? { to: tos[to!]!, i: i!, j: j!, at: at!, from: from!, till: till!, by: by! } : null
+        const o = n * 7
+        return found & (1 << n)
+          ? {
+              to: snapOut[o]!,
+              i: snapOut[o + 1]!,
+              j: snapOut[o + 2]!,
+              at: snapOut[o + 3]!,
+              from: snapOut[o + 4]!,
+              till: snapOut[o + 5]!,
+              by: snapOut[o + 6]!,
+            }
+          : null
       }
       return { x: guide("x", read(0)), y: guide("y", read(1)) }
     }
+    const nearSq = NEAR * NEAR
     const best: { x: (Lead & { apart: number }) | null; y: (Lead & { apart: number }) | null } = { x: null, y: null }
-    for (const [to, [home, r]] of pool) {
-      // Squared distances, as the engine compares them: no square root to round differently.
-      const gx = Math.max(r.left - bx2, 0, bx - r.right),
-        gy = Math.max(r.top - by2, 0, by0 - r.bottom),
+    for (let to = 0; to < count; to++) {
+      const k = to * 5
+      const l = snapRects[k]!,
+        t = snapRects[k + 1]!,
+        r = snapRects[k + 2]!,
+        b = snapRects[k + 3]!,
+        flags = snapRects[k + 4]!
+      const gx = Math.max(l - bx2, 0, bx - r),
+        gy = Math.max(t - by2, 0, by0 - b),
         apart = gx * gx + gy * gy,
-        limit = to === holder ? HOLD : reach
-      if ((!home && apart > NEAR * NEAR) || (gx > limit && gy > limit)) continue
-      for (const axis of ["x", "y"] as const) {
-        const across = axis === "x"
-        if ((across ? gx : gy) > limit) continue
-        const mine = across ? lines(bx, bx2) : lines(by0, by2)
-        const theirs = across ? lines(r.left, r.right) : lines(r.top, r.bottom)
+        limit = flags & 2 ? HOLD : reach
+      if ((!(flags & 1) && apart > nearSq) || (gx > limit && gy > limit)) continue
+      for (let axis = 0; axis < 2; axis++) {
+        if ((axis ? gy : gx) > limit) continue
+        const key = axis ? "y" : "x"
+        const myStart = axis ? by0 : bx,
+          myEnd = axis ? by2 : bx2,
+          theirStart = axis ? t : l,
+          theirEnd = axis ? b : r
         for (let i = 0; i < 3; i++) {
           for (let j = 0; j < 3; j++) {
             if ((i === 1) !== (j === 1)) continue
-            const at = theirs[j]!,
-              by = at - mine[i]!,
-              lead = best[axis]
+            const at = j === 0 ? theirStart : j === 1 ? (theirStart + theirEnd) / 2 : theirEnd,
+              by = at - (i === 0 ? myStart : i === 1 ? (myStart + myEnd) / 2 : myEnd),
+              lead = best[key]
             const closer = !lead || Math.abs(by) < Math.abs(lead.by) - 0.5
             const nearer = !!lead && Math.abs(Math.abs(by) - Math.abs(lead.by)) <= 0.5 && apart < lead.apart
             if (Math.abs(by) > limit || !(closer || nearer)) continue
-            best[axis] = {
+            best[key] = {
               to,
               i,
               j,
               at,
-              from: across ? Math.min(by0, r.top) : Math.min(bx, r.left),
-              till: across ? Math.max(by2, r.bottom) : Math.max(bx2, r.right),
+              from: axis ? Math.min(bx, l) : Math.min(by0, t),
+              till: axis ? Math.max(bx2, r) : Math.max(by2, b),
               by,
               apart,
             }
@@ -1160,7 +1459,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (gesture && gesture.prop !== prop) endGesture(true)
     gesture ??= { prop, els, before: els.map((el) => el.getAttribute("style")) }
     for (const el of gesture.els) styleOf(el).setProperty(prop, value)
-    panelFor = barFor = null
+    selRect = panelFor = barFor = null
     redraw()
   }
   function endGesture(keep: boolean) {
@@ -1724,27 +2023,155 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     togglePanel()
     if (!bar.hidden) styleButton.focus()
   }
-  /** Where a row `w` × `h` goes so that it doesn't cover the element at `r`: above its left edge, else below, else beside. */
   // The move tab: its visible height, and how far its edge tucks beneath the card.
   const TAB = 22,
     TUCK = 9
-  function rowSpot(r: DOMRect, w: number, h: number): [number, number] {
-    const keep = (x: number, y: number): [number, number] => [
-      Math.max(8, Math.min(innerWidth - w - 8, x)),
-      Math.max(8, Math.min(innerHeight - h - 8, y)),
-    ]
-    // Above or below, the move tab hangs between the row and the selection, so the row keeps room for it.
-    const gap = 4 + TAB
-    const order = [
-      keep(r.left, r.top - gap - h),
-      keep(r.left, r.bottom + gap),
-      keep(r.right + 8, r.top),
-      keep(r.left - 8 - w, r.top),
-    ]
-    const cover = ([x, y]: [number, number]) =>
-      Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) *
-      Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
-    return order.reduce((least, it) => (cover(it) < cover(least) ? it : least))
+  function placeJs(p: Float64Array, out: Float64Array) {
+    const rLeft = p[0]!,
+      rTop = p[1]!,
+      rRight = p[2]!,
+      rBottom = p[3]!
+    const vw = p[4]!,
+      vh = p[5]!
+    const closedW = p[6]!,
+      closedH = p[7]!
+    const openW = p[8]!,
+      openH = p[9]!
+    const rowW = p[10]!,
+      rowH = p[11]!
+    const navW = p[12]!,
+      navH = p[13]!
+    const pinnedX = p[14]!,
+      pinnedY = p[15]!
+    const flags = p[16]! | 0
+    const prevMode = Math.min(5, p[17]! | 0)
+    const barEdgePad = p[18]!,
+      barSpan = p[19]!
+    const open = (flags & 1) !== 0
+    const full = (flags & 2) !== 0
+    const barHidden = (flags & 4) !== 0
+    const isPinned = (flags & 8) !== 0
+    const hasPrev = (flags & 16) !== 0
+    const prevAbove = (flags & 32) !== 0
+    const room = vh - 16 - TAB
+    const sizeW = full ? openW : closedW
+    const sizeH = full ? openH : closedH
+    const w = sizeW,
+      h = Math.min(sizeH, room)
+    let x: number,
+      y: number,
+      tall: number,
+      up = false,
+      left = false,
+      hasDir = false,
+      dirAbove = false,
+      dirMode = 0
+    if (isPinned) {
+      x = Math.max(8, Math.min(vw - w - 8, pinnedX))
+      y = Math.max(8, Math.min(vh - h - 8 - TAB, pinnedY))
+      tall = h
+    } else {
+      const keepX = (kx: number) => Math.max(8, Math.min(vw - rowW - 8, kx))
+      const keepY = (ky: number) => Math.max(8, Math.min(vh - rowH - 8, ky))
+      const gap = 4 + TAB
+      const s0x = keepX(rLeft),
+        s0y = keepY(rTop - gap - rowH)
+      const s1x = keepX(rLeft),
+        s1y = keepY(rBottom + gap)
+      const s2x = keepX(rRight + 8),
+        s2y = keepY(rTop)
+      const s3x = keepX(rLeft - 8 - rowW),
+        s3y = keepY(rTop)
+      const cover = (sx: number, sy: number) =>
+        Math.max(0, Math.min(sx + rowW, rRight) - Math.max(sx, rLeft)) *
+        Math.max(0, Math.min(sy + rowH, rBottom) - Math.max(sy, rTop))
+      let rx = s0x,
+        ry = s0y,
+        bestCover = cover(s0x, s0y)
+      const c1 = cover(s1x, s1y)
+      if (c1 < bestCover) {
+        bestCover = c1
+        rx = s1x
+        ry = s1y
+      }
+      const c2 = cover(s2x, s2y)
+      if (c2 < bestCover) {
+        bestCover = c2
+        rx = s2x
+        ry = s2y
+      }
+      if (cover(s3x, s3y) < bestCover) {
+        rx = s3x
+        ry = s3y
+      }
+      if (!open) {
+        x = rx
+        y = ry
+        tall = h
+      } else {
+        const above = ry + rowH <= rTop + 1
+        const roomUp = ry + rowH - 8,
+          roomDown = vh - 8 - TAB - ry
+        const need = Math.min(h, 120)
+        const fits = (mode: number) =>
+          mode === 0
+            ? roomUp >= h && sizeH <= room
+            : mode === 1
+              ? roomDown >= h && sizeH <= room
+              : mode === 2
+                ? rRight + 8 + w <= vw - 8
+                : mode === 3
+                  ? rLeft - 8 - w >= 8
+                  : mode === 4
+                    ? roomUp >= need
+                    : roomDown >= need
+        let mode: number
+        if (hasPrev && prevAbove === above && fits(prevMode)) mode = prevMode
+        else {
+          const order = above ? [0, 2, 3, 1, 4, 5] : [1, 2, 3, 0, 5, 4]
+          mode = order.find(fits) ?? (roomUp > roomDown ? 4 : 5)
+        }
+        hasDir = true
+        dirAbove = above
+        dirMode = mode
+        left = mode === 3 || (mode !== 2 && rx + w > vw - 8)
+        if (mode === 2 || mode === 3) {
+          x = mode === 2 ? rRight + 8 : rLeft - 8 - w
+          y = Math.max(8, Math.min(vh - 8 - TAB - h, rTop))
+          tall = h
+        } else {
+          up = mode === 0 || mode === 4
+          tall = Math.min(h, up ? roomUp : roomDown)
+          x = Math.max(8, left ? rx + rowW - w : rx)
+          y = up ? ry + rowH - tall : ry
+        }
+      }
+    }
+    const cx = full && left ? x + w - closedW : x
+    const cy = full && up ? y + tall - closedH : y
+    const cw = full ? closedW : w
+    const ch = full ? closedH : tall
+    const maxH = !full && tall < h ? tall : room
+    const mid =
+      !barHidden && barEdgePad >= 0
+        ? left && !full
+          ? cx + cw - barEdgePad - barSpan / 2
+          : cx + barEdgePad + barSpan / 2
+        : cx + cw / 2
+    const ax = Math.max(0, Math.min(vw - navW, mid - navW / 2))
+    const belowY = cy + ch - TUCK,
+      aboveY = cy - TAB
+    const inView = (sy: number) => sy >= 0 && sy + navH <= vh
+    const rowOnTop = open ? !up : cy + ch / 2 > (rTop + rBottom) / 2
+    const hangTop = rowOnTop ? inView(aboveY) || !inView(belowY) : !inView(belowY) && inView(aboveY)
+    const ny = hangTop ? aboveY : belowY
+    out[0] = cx
+    out[1] = cy
+    out[2] = maxH
+    out[3] = ax
+    out[4] = ny
+    out[5] = (up ? 1 : 0) | (left ? 2 : 0) | (hangTop ? 4 : 0) | (hasDir ? 8 : 0) | (dirAbove ? 16 : 0)
+    out[6] = dirMode
   }
   panel.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) foldPanel()
@@ -1813,16 +2240,36 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   // What the bar last showed, so that it is written again only when that changes.
   let barShown: typeof barFor = null
   const sizes = new Map<string, [number, number]>()
+  const openSizes = new Map<number, [number, number]>()
+  let chrome: {
+    navW: number
+    navH: number
+    closedW: number
+    closedH: number
+    barH: number
+    barSpan: number
+    barEdgePad: number
+  } | null = null
+  const fxCls: string[] = []
+  const fxStyle: string[] = []
+  const fxText: string[] = []
+  let fxShown = 0
+  let lastCardCss = ""
+  let lastNavCss = ""
+  let lastCardUp: boolean | null = null
+  let lastCardLeft: boolean | null = null
+  let lastNavTop: boolean | null = null
   const isFlow = (el: Element) => env.isPage(el) && shown(el) && !outOfFlow(el)
   const nextFlow = (n: Element | null) => {
     while (n && !isFlow(n)) n = n.nextElementSibling
     return n
   }
-  const sizeOf = (el: HTMLElement, key: string) => {
+  const sizeOf = (el: HTMLElement, key: string, idx: number) => {
     let s = sizes.get(key)
     if (!s) {
       // Measured where nothing squeezes it, so a bar last drawn at the right edge isn't measured narrower.
       el.style.cssText = ""
+      fxStyle[idx] = ""
       s = [el.offsetWidth, el.offsetHeight]
       if (s[0] && s[1]) sizes.set(key, s)
     }
@@ -1849,7 +2296,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!active) {
       card.hidden = nav.hidden = true
       fx.replaceChildren()
+      fxCls.length = fxStyle.length = fxText.length = 0
+      fxShown = 0
       sizes.clear()
+      openSizes.clear()
+      chrome = null
+      lastCardCss = lastNavCss = ""
+      lastCardUp = lastCardLeft = lastNavTop = null
       return
     }
     qBoxes.length = qTags.length = 0
@@ -1857,22 +2310,37 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const kids = fx.children
       let i = 0
       const slot = (cls: string) => {
-        const el = (kids[i++] as HTMLElement | undefined) ?? fx.appendChild(make("div", cls))
-        el.className = cls
-        return el
+        const idx = i++
+        let el = kids[idx] as HTMLElement | undefined
+        if (!el) {
+          el = fx.appendChild(make("div", cls))
+          fxCls[idx] = cls
+          fxStyle[idx] = ""
+          fxText[idx] = ""
+        } else if (fxCls[idx] !== cls) el.className = fxCls[idx] = cls
+        return [el, idx] as const
       }
       for (const [cls, left, top, w, h] of qBoxes) {
-        const el = slot(cls)
-        if (el.firstChild) el.textContent = ""
-        el.style.cssText = `left:${left}px;top:${top}px;width:${Math.max(0, w)}px;height:${Math.max(0, h)}px`
+        const [el, idx] = slot(cls)
+        if (fxText[idx] !== "") {
+          if (el.firstChild) el.textContent = ""
+          fxText[idx] = ""
+        }
+        const css = `left:${left}px;top:${top}px;width:${w > 0 ? w : 0}px;height:${h > 0 ? h : 0}px`
+        if (fxStyle[idx] !== css) el.style.cssText = fxStyle[idx] = css
       }
       for (const [text, x, y, cls = "mv-tag"] of qTags) {
-        const el = slot(cls)
-        if (el.textContent !== text) el.textContent = text
-        const [tw, th] = sizeOf(el, `t${text.replace(/\d/g, "0")}`)
-        el.style.cssText = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
+        const [el, idx] = slot(cls)
+        if (fxText[idx] !== text) el.textContent = fxText[idx] = text
+        const [tw, th] = sizeOf(el, `t${text.replace(/\d/g, "0")}`, idx)
+        const css = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
+        if (fxStyle[idx] !== css) el.style.cssText = fxStyle[idx] = css
       }
-      while (i < kids.length) (kids[i++] as HTMLElement).style.display = "none"
+      for (let j = i; j < fxShown; j++) {
+        ;(kids[j] as HTMLElement).style.display = "none"
+        fxStyle[j] = "display:none"
+      }
+      fxShown = i
       const row = !selected || !!drag || !!marquee || peers.length > 0
       if (bar.hidden !== row) bar.hidden = row
       // While the bar is away, an open panel stays where it was.
@@ -1880,9 +2348,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (nav.hidden !== (row || card.hidden)) nav.hidden = !nav.hidden
     }
     if (marquee) {
-      const { box, hits } = marquee
+      const { box, hits, candidates } = marquee
       drawBox("mv-marquee", box.x, box.y, box.width, box.height)
-      for (const el of hits) outline(el, "mv-sel")
+      for (const idx of hits) {
+        const r = candidates[idx]!.rect
+        drawBox("mv-sel", r.left, r.top, r.width, r.height)
+      }
       return flush()
     }
     for (const el of peers) outline(el, "mv-sel")
@@ -1903,22 +2374,32 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (drag) {
       drawBox("mv-origin", drag.origin.x - scrollX, drag.origin.y - scrollY, drag.origin.w, drag.origin.h)
       if (drag.free) {
-        const r = drag.el.getBoundingClientRect()
+        const rLeft = drag.origin.x - scrollX + drag.dx
+        const rBottom = drag.origin.y - scrollY + drag.dy + drag.origin.h
         const total = shifts.get(drag.el)
         const dx = (total?.dx ?? 0) + drag.dx,
           dy = (total?.dy ?? 0) + drag.dy
         for (const guide of drag.guides) {
           const upright = /^(left|center|right)$/.test(guide.edge)
-          outline(guide.to, "mv-snap")
+          if (guide.toRect)
+            drawBox(
+              "mv-snap",
+              guide.toRect[0],
+              guide.toRect[1],
+              guide.toRect[2] - guide.toRect[0],
+              guide.toRect[3] - guide.toRect[1],
+            )
+          else outline(guide.to, "mv-snap")
           if (upright)
             drawBox("mv-guide", guide.at - scrollX, guide.from - scrollY - 8, 1, guide.till - guide.from + 16)
           else drawBox("mv-guide", guide.from - scrollX - 8, guide.at - scrollY, guide.till - guide.from + 16, 1)
         }
-        drawTag(`${dx < 0 ? "←" : "→"} ${Math.abs(dx)}  ${dy < 0 ? "↑" : "↓"} ${Math.abs(dy)}`, r.left, r.bottom + 6)
+        drawTag(`${dx < 0 ? "←" : "→"} ${Math.abs(dx)}  ${dy < 0 ? "↑" : "↓"} ${Math.abs(dy)}`, rLeft, rBottom + 6)
       } else if (drag.slot) {
-        const { line, parent } = drag.slot
+        const { line, parent, parentRect } = drag.slot
         if (parent !== drag.el.parentElement) {
-          const r = outline(parent, "mv-into")
+          const r = parentRect ?? parent.getBoundingClientRect()
+          drawBox("mv-into", r.left, r.top, r.width, r.height)
           drawTag(`into ${nameOf(parent)}`, r.left, r.top - 22)
         }
         drawBox("mv-line", line.x, line.y, line.w, line.h)
@@ -1934,7 +2415,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       pinned = null
       return flush()
     }
-    const r = outline(selected, "mv-sel")
+    const r = glides.size ? outline(selected, "mv-sel") : selectedRect(selected)
+    if (!glides.size) drawBox("mv-sel", r.left, r.top, r.width, r.height)
     if (peers.length) {
       drawTag(String(peers.length + 1), r.left, r.top - 22)
       const size = cardSize(false)
@@ -1968,6 +2450,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   /** The card's size with nothing cut, read before the frame writes, or null when the frame changes what it shows. */
   function cardSize(withBar: boolean): [number, number] | null {
     if (card.hidden || bar.hidden === withBar || isSheet()) return null
+    if (panel.hidden && withBar && chrome) return [chrome.closedW, chrome.closedH]
     // A max-height from a smaller room last frame may have cut the panel.
     return [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
   }
@@ -1975,15 +2458,31 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   // True while the panel is opened and folded again only to measure it, so that no frame is asked for.
   let probing = false
   let openFor: { els: Element[]; rev: number; size: [number, number] } | null = null
-  /** The card's size with the style panel open, for the selection as it is now: measured once per change, then kept. */
+  /** The card's size with the style panel open: cached by which field groups are visible for this selection. */
   function openSize(): [number, number] {
     const els = targets()
     if (openFor?.rev === rev && openFor.els.length === els.length && openFor.els.every((el, i) => el === els[i]))
       return openFor.size
+    let flex = true,
+      laid = true,
+      word = true
+    for (const el of els) {
+      const display = getComputedStyle(el).display
+      if (!display.includes("flex")) flex = false
+      if (!display.includes("flex") && !display.includes("grid")) laid = false
+      if (word && !worded(el)) word = false
+    }
+    const key = (flex ? 1 : 0) | (laid ? 2 : 0) | (word ? 4 : 0) | (bar.hidden ? 8 : 0)
+    const cached = openSizes.get(key)
+    if (cached) {
+      openFor = { els, rev, size: cached }
+      return cached
+    }
     probing = true
     panelOpen = true
     fillPanel()
     card.style.cssText = ""
+    lastCardCss = ""
     const size: [number, number] = [
       card.offsetWidth,
       card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight,
@@ -1991,117 +2490,128 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     panelOpen = false
     fillPanel()
     probing = false
+    openSizes.set(key, size)
     openFor = { els, rev, size }
     return size
   }
   // Where the open panel goes: up or down from its row, or beside the selection. Chosen when it opens, kept while it fits whole.
-  let openDir: { mode: string; above: boolean; el: Element | null } | null = null
+  let openDir: { mode: number; above: boolean; el: Element | null } | null = null
   function placeCard(r: DOMRect, size: [number, number] | null) {
     if (card.hidden) return
     // Closed, the card is placed for the open panel, so that opening Style grows it in place and moves nothing.
     const full = panelOn && panel.hidden && !pinned && !bar.hidden && innerWidth >= 640 ? openSize() : null
-    const navW = nav.offsetWidth,
-      navH = nav.offsetHeight
     if (isSheet()) {
       card.style.cssText = ""
+      lastCardCss = ""
       const top = card.getBoundingClientRect().top
-      nav.toggleAttribute("data-top", true)
-      return void (nav.style.cssText = `left:8px;top:${Math.max(0, top - TAB)}px`)
+      if (lastNavTop !== true) nav.toggleAttribute("data-top", (lastNavTop = true))
+      const navCss = `left:8px;top:${Math.max(0, top - TAB)}px`
+      if (lastNavCss !== navCss) nav.style.cssText = lastNavCss = navCss
+      return
     }
-    if (!size) {
-      // Shown this frame: measured where nothing squeezes it.
-      card.style.cssText = ""
-      size = [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
-    }
-    // The card never runs past the screen: a panel taller than the room scrolls under the row.
-    const room = innerHeight - 16 - TAB
-    const open = !panel.hidden || !!full
-    const [closedW, closedH] = size
-    if (full) size = full
-    const w = size[0],
-      h = Math.min(size[1], room)
-    // The row is the bar alone: its width without the panel's, so that it sits where it sat before the panel opened.
-    const rowH = bar.hidden ? 0 : bar.offsetHeight + 2
-    const first = bar.firstElementChild?.getBoundingClientRect(),
-      last = bar.lastElementChild?.getBoundingClientRect()
-    const rowW = open && !bar.hidden && first && last ? last.right - first.left + 10 : w
-    let x: number,
-      y: number,
-      tall: number,
-      up = false,
-      left = false
-    if (pinned) {
-      x = Math.max(8, Math.min(innerWidth - w - 8, pinned[0]))
-      y = Math.max(8, Math.min(innerHeight - h - 8 - TAB, pinned[1]))
-      tall = h
-      openDir = null
-    } else {
-      const [rx, ry] = rowSpot(r, rowW, rowH)
-      if (!open) [x, y, tall] = [rx, ry, h]
-      else {
-        const above = ry + rowH <= r.top + 1
-        const roomUp = ry + rowH - 8,
-          roomDown = innerHeight - 8 - TAB - ry
-        // Whole panel first: grown from the row up or down, else beside the selection; only a panel taller than the
-        // screen is cut, and scrolls.
-        const enough = (space: number) => space >= Math.min(h, 120)
-        const fits = (mode: string) =>
-          mode === "up"
-            ? roomUp >= h && size![1] <= room
-            : mode === "down"
-              ? roomDown >= h && size![1] <= room
-              : mode === "right"
-                ? r.right + 8 + w <= innerWidth - 8
-                : mode === "left"
-                  ? r.left - 8 - w >= 8
-                  : mode === "cutUp"
-                    ? enough(roomUp)
-                    : enough(roomDown)
-        if (!openDir || openDir.el !== selected || openDir.above !== above || !fits(openDir.mode)) {
-          // Away from the selection first: a panel grown toward it would cover it, so that comes after the sides.
-          const modes = above
-            ? ["up", "right", "left", "down", "cutUp", "cutDown"]
-            : ["down", "right", "left", "up", "cutDown", "cutUp"]
-          openDir = { above, el: selected, mode: modes.find(fits) ?? (roomUp > roomDown ? "cutUp" : "cutDown") }
-        }
-        const mode = openDir.mode
-        left = mode === "left" || (mode !== "right" && rx + w > innerWidth - 8)
-        if (mode === "right" || mode === "left") {
-          x = mode === "right" ? r.right + 8 : r.left - 8 - w
-          // Beside, the card starts level with the selection's top, not with the row's spot above or below it.
-          y = Math.max(8, Math.min(innerHeight - 8 - TAB - h, r.top))
-          tall = h
-        } else {
-          up = mode === "up" || mode === "cutUp"
-          tall = Math.min(h, up ? roomUp : roomDown)
-          x = Math.max(8, left ? rx + rowW - w : rx)
-          y = up ? ry + rowH - tall : ry
-        }
+    if (!chrome && !bar.hidden) {
+      if (!size && panel.hidden) {
+        card.style.cssText = ""
+        lastCardCss = ""
+      }
+      const navW = nav.offsetWidth,
+        navH = nav.offsetHeight,
+        barH = bar.offsetHeight
+      const first = bar.firstElementChild?.getBoundingClientRect(),
+        last = bar.lastElementChild?.getBoundingClientRect()
+      const cardRect = card.getBoundingClientRect()
+      const closedW = panel.hidden ? card.offsetWidth : 0,
+        closedH = panel.hidden ? card.offsetHeight : 0
+      if (navW && navH && first && last) {
+        const barSpan = last.right - first.left
+        const barEdgePad = card.hasAttribute("data-left") ? cardRect.right - last.right : first.left - cardRect.left
+        if (closedW && closedH) chrome = { navW, navH, closedW, closedH, barH, barSpan, barEdgePad }
+        if (!size && closedW && closedH) size = [closedW, closedH]
       }
     }
-    if (!open) openDir = null
-    card.toggleAttribute("data-up", up)
-    card.toggleAttribute("data-left", left)
-    // Closed, the card is its row alone, kept on the corner the open card will grow from.
-    const cx = full && left ? x + w - closedW : x,
-      cy = full && up ? y + tall - closedH : y,
-      cw = full ? closedW : w,
-      ch = full ? closedH : tall
-    card.style.cssText = `left:${cx}px;top:${cy}px;max-height:${!full && tall < h ? tall : room}px`
-    // The moves hang as a tab, centred on the row's buttons, from the row's outer edge: opposite where the panel opens,
-    // which is the side facing the selection. Only when that side is off screen does it flip.
-    const firstNow = bar.firstElementChild?.getBoundingClientRect(),
-      lastNow = bar.lastElementChild?.getBoundingClientRect()
-    const mid = !bar.hidden && firstNow && lastNow ? (firstNow.left + lastNow.right) / 2 : cx + cw / 2
-    const ax = Math.max(0, Math.min(innerWidth - navW, mid - navW / 2))
-    const below: [number, number] = [ax, cy + ch - TUCK],
-      above: [number, number] = [ax, cy - TAB]
-    const inView = ([, sy]: [number, number]) => sy >= 0 && sy + navH <= innerHeight
-    const rowOnTop = open ? !up : cy + ch / 2 > (r.top + r.bottom) / 2
-    const hangTop = rowOnTop ? inView(above) || !inView(below) : !inView(below) && inView(above)
-    const [nx, ny] = hangTop ? above : below
-    nav.toggleAttribute("data-top", hangTop)
-    nav.style.cssText = `left:${nx}px;top:${ny}px`
+    if (!size) {
+      if (panel.hidden && !bar.hidden && chrome) size = [chrome.closedW, chrome.closedH]
+      else {
+        // Shown this frame: measured where nothing squeezes it.
+        card.style.cssText = ""
+        lastCardCss = ""
+        size = [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
+      }
+    }
+    let navW: number, navH: number, barH: number, barSpan: number, barEdgePad: number
+    if (chrome) {
+      ;({ navW, navH, barH, barSpan, barEdgePad } = chrome)
+    } else {
+      navW = nav.offsetWidth
+      navH = nav.offsetHeight
+      barH = bar.hidden ? 0 : bar.offsetHeight
+      const first = bar.firstElementChild?.getBoundingClientRect(),
+        last = bar.lastElementChild?.getBoundingClientRect()
+      const cardRect = first && last ? card.getBoundingClientRect() : null
+      barSpan = first && last ? last.right - first.left : 0
+      barEdgePad =
+        first && last && cardRect
+          ? card.hasAttribute("data-left")
+            ? cardRect.right - last.right
+            : first.left - cardRect.left
+          : -1
+    }
+    const open = !panel.hidden || !!full
+    const [closedW, closedH] = size
+    const openW = full ? full[0] : closedW
+    const openH = full ? full[1] : closedH
+    const rowH = bar.hidden ? 0 : barH + 2
+    const rowW = open && !bar.hidden && barEdgePad >= 0 ? barSpan + 10 : openW
+    const hasPrev = !!openDir && openDir.el === selected
+    placeIn[0] = r.left
+    placeIn[1] = r.top
+    placeIn[2] = r.right
+    placeIn[3] = r.bottom
+    placeIn[4] = innerWidth
+    placeIn[5] = innerHeight
+    placeIn[6] = closedW
+    placeIn[7] = closedH
+    placeIn[8] = openW
+    placeIn[9] = openH
+    placeIn[10] = rowW
+    placeIn[11] = rowH
+    placeIn[12] = navW
+    placeIn[13] = navH
+    placeIn[14] = pinned ? pinned[0] : 0
+    placeIn[15] = pinned ? pinned[1] : 0
+    placeIn[16] =
+      (open ? 1 : 0) |
+      (full ? 2 : 0) |
+      (bar.hidden ? 4 : 0) |
+      (pinned ? 8 : 0) |
+      (hasPrev ? 16 : 0) |
+      (hasPrev && openDir!.above ? 32 : 0)
+    placeIn[17] = hasPrev ? openDir!.mode : 0
+    placeIn[18] = barEdgePad
+    placeIn[19] = barSpan
+
+    if (engine) engine.place(placeIn, placeOut)
+    else placeJs(placeIn, placeOut)
+
+    const cx = placeOut[0]!,
+      cy = placeOut[1]!,
+      maxH = placeOut[2]!,
+      nx = placeOut[3]!,
+      ny = placeOut[4]!,
+      outFlags = placeOut[5]! | 0,
+      dirMode = placeOut[6]! | 0
+    const up = (outFlags & 1) !== 0
+    const left = (outFlags & 2) !== 0
+    const hangTop = (outFlags & 4) !== 0
+    openDir = outFlags & 8 ? { above: (outFlags & 16) !== 0, el: selected, mode: dirMode } : null
+
+    if (lastCardUp !== up) card.toggleAttribute("data-up", (lastCardUp = up))
+    if (lastCardLeft !== left) card.toggleAttribute("data-left", (lastCardLeft = left))
+    const cardCss = `left:${cx}px;top:${cy}px;max-height:${maxH}px`
+    if (lastCardCss !== cardCss) card.style.cssText = lastCardCss = cardCss
+    if (lastNavTop !== hangTop) nav.toggleAttribute("data-top", (lastNavTop = hangTop))
+    const navCss = `left:${nx}px;top:${ny}px`
+    if (lastNavCss !== navCss) nav.style.cssText = lastNavCss = navCss
   }
   // What the bar shows for the selection: read again only when the selection or the page changes.
   let barFor: {
@@ -2161,7 +2671,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     pad: number[]
     border: number[]
     margin: number[]
+    packed: Float64Array
+    reachTop: number
+    reachRight: number
+    reachBottom: number
+    reachLeft: number
   }
+  const DIRS = ["nw", "ne", "se", "sw", "n", "e", "s", "w"] as const
+  const SX = [-1, 1, 1, -1, 0, 1, 0, -1]
+  const SY = [-1, -1, 1, 1, -1, 0, 1, 0]
   let edgesFor: Edges | null = null
   let zone: Zone | null = null
   let canvas: {
@@ -2186,15 +2704,37 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const style = getComputedStyle(el)
     const four = (name: string, suffix = "") =>
       SIDES.map((side) => parseFloat(style.getPropertyValue(`${name}-${side}${suffix}`)) || 0)
+    const pad = four("padding")
+    const border = four("border", "-width")
+    const margin = four("margin").map((n) => Math.max(0, n))
+    const packed = new Float64Array(12)
+    packed[0] = pad[0]!
+    packed[1] = pad[1]!
+    packed[2] = pad[2]!
+    packed[3] = pad[3]!
+    packed[4] = border[0]!
+    packed[5] = border[1]!
+    packed[6] = border[2]!
+    packed[7] = border[3]!
+    packed[8] = margin[0]!
+    packed[9] = margin[1]!
+    packed[10] = margin[2]!
+    packed[11] = margin[3]!
+    const minReach = Math.max(GRAB, HANDLE / 2 + 1)
     edgesFor = {
       el,
       rev,
       // Width and height do nothing on an inline box, so it gets no handles.
       sized: REPLACED.test(el.tagName) || style.display !== "inline",
       content: style.boxSizing !== "border-box",
-      pad: four("padding"),
-      border: four("border", "-width"),
-      margin: four("margin").map((n) => Math.max(0, n)),
+      pad,
+      border,
+      margin,
+      packed,
+      reachTop: Math.max(margin[0]!, minReach),
+      reachRight: Math.max(margin[1]!, minReach),
+      reachBottom: Math.max(margin[2]!, minReach),
+      reachLeft: Math.max(margin[3]!, minReach),
     }
     return edgesFor
   }
@@ -2218,30 +2758,117 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       ["w", r.left, cy],
     ] as const
   }
+  function zoneJs(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    x: number,
+    y: number,
+    sized: boolean,
+    handleReach: number,
+    grab: number,
+    edges: Float64Array,
+  ) {
+    if (sized) {
+      const cx = left + (right - left) / 2,
+        cy = top + (bottom - top) / 2
+      const hx = [left, right, right, left, cx, right, cx, left]
+      const hy = [top, top, bottom, bottom, top, cy, bottom, cy]
+      for (let dir = 0; dir < 8; dir++)
+        if (Math.abs(x - hx[dir]!) <= handleReach && Math.abs(y - hy[dir]!) <= handleReach) return (1 << 4) | dir
+    }
+    const inside = x >= left && x <= right && y >= top && y <= bottom
+    const d0 = inside ? y - top - edges[4]! : x >= left && x <= right ? top - y : -1
+    const d1 = inside ? right - edges[5]! - x : y >= top && y <= bottom ? x - right : -1
+    const d2 = inside ? bottom - edges[6]! - y : x >= left && x <= right ? y - bottom : -1
+    const d3 = inside ? x - left - edges[7]! : y >= top && y <= bottom ? left - x : -1
+    const depths = [d0, d1, d2, d3]
+    const bandOff = inside ? 0 : 8
+    let bestSide = -1,
+      bestD = 0
+    for (let side = 0; side < 4; side++) {
+      const d = depths[side]!
+      if (d >= 0 && d <= Math.max(edges[bandOff + side]!, grab) && (bestSide < 0 || d < bestD)) {
+        bestSide = side
+        bestD = d
+      }
+    }
+    return bestSide < 0 ? 0 : ((inside ? 2 : 3) << 4) | bestSide
+  }
+  function resizeJs(
+    kind: number,
+    index: number,
+    dx: number,
+    dy: number,
+    w0: number,
+    h0: number,
+    flags: number,
+    edges: Float64Array,
+    out: Float64Array,
+  ) {
+    const shift = (flags & 1) !== 0
+    const alt = (flags & 2) !== 0
+    const content = (flags & 4) !== 0
+    if (kind === 1) {
+      const dir = Math.min(7, index)
+      const sx = SX[dir]!,
+        sy = SY[dir]!
+      const by = alt ? 2 : 1
+      let w = w0 + sx * dx * by,
+        h = h0 + sy * dy * by
+      if (shift && sx && sy && w0 && h0) {
+        if (Math.abs(w / w0) > Math.abs(h / h0)) h = (w * h0) / w0
+        else w = (h * w0) / h0
+      }
+      const extraW = content ? edges[1]! + edges[3]! + edges[5]! + edges[7]! : 0
+      const extraH = content ? edges[0]! + edges[2]! + edges[4]! + edges[6]! : 0
+      const cw = Math.max(1, Math.round(w - extraW))
+      const ch = Math.max(1, Math.round(h - extraH))
+      out[0] = (sx ? 1 : 0) | (sy ? 2 : 0)
+      out[1] = cw
+      out[2] = ch
+      out[3] = sx ? cw + extraW : w0
+      out[4] = sy ? ch + extraH : h0
+      return
+    }
+    const side = Math.min(3, index)
+    const bandOff = kind === 2 ? 0 : 8
+    const b0 = edges[bandOff]!,
+      b1 = edges[bandOff + 1]!,
+      b2 = edges[bandOff + 2]!,
+      b3 = edges[bandOff + 3]!
+    const outDelta = (side === 0 || side === 3 ? -1 : 1) * (side % 2 ? dx : dy)
+    const was = edges[bandOff + side]!
+    const value = Math.max(0, Math.round(was + (kind === 2 ? -outDelta : outDelta)))
+    out[0] =
+      shift || (!alt && b1 === b0 && b2 === b0 && b3 === b0)
+        ? 0b1111
+        : alt || edges[bandOff + side]! !== edges[bandOff + ((side + 2) % 4)]!
+          ? 1 << side
+          : (1 << side) | (1 << ((side + 2) % 4))
+    out[1] = value
+    out[2] = out[3] = out[4] = 0
+  }
   function zoneAt(x: number, y: number): Zone | null {
     if (!canvasOn()) return null
-    const r = selected!.getBoundingClientRect()
-    const { sized, pad, border, margin } = edgesOf(selected!)
-    if (sized)
-      for (const [dir, hx, hy] of handlesOf(r))
-        if (Math.abs(x - hx) <= HANDLE / 2 + 1 && Math.abs(y - hy) <= HANDLE / 2 + 1) return { kind: "size", dir }
-    const inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-    // How far into each side's band the pointer is, from the border inward for padding and outward for margin.
-    const depth = inside
-      ? [y - r.top - border[0]!, r.right - border[1]! - x, r.bottom - border[2]! - y, x - r.left - border[3]!]
-      : [
-          x >= r.left && x <= r.right ? r.top - y : -1,
-          y >= r.top && y <= r.bottom ? x - r.right : -1,
-          x >= r.left && x <= r.right ? y - r.bottom : -1,
-          y >= r.top && y <= r.bottom ? r.left - x : -1,
-        ]
-    const band = inside ? pad : margin
-    let best: Side | null = null
-    for (const side of [0, 1, 2, 3] as const) {
-      const d = depth[side]!
-      if (d >= 0 && d <= Math.max(band[side]!, GRAB) && (best === null || d < depth[best]!)) best = side
-    }
-    return best === null ? null : { kind: inside ? "padding" : "margin", side: best }
+    const r = selectedRect(selected!)
+    const e = edgesOf(selected!)
+    if (
+      x < r.left - e.reachLeft ||
+      x > r.right + e.reachRight ||
+      y < r.top - e.reachTop ||
+      y > r.bottom + e.reachBottom
+    )
+      return null
+    const hit = engine
+      ? engine.zone(r.left, r.top, r.right, r.bottom, x, y, e.sized, HANDLE / 2 + 1, GRAB, e.packed)
+      : zoneJs(r.left, r.top, r.right, r.bottom, x, y, e.sized, HANDLE / 2 + 1, GRAB, e.packed)
+    if (!hit) return null
+    const kind = hit >> 4
+    const idx = hit & 15
+    if (kind === 1) return { kind: "size", dir: DIRS[idx]! }
+    return { kind: kind === 2 ? "padding" : "margin", side: idx as Side }
   }
   const sameZone = (a: Zone | null, b: Zone | null) =>
     a === b ||
@@ -2255,7 +2882,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       redraw()
     }
     if (!at) return false
-    surface.style.cursor = cursorOf(at)
+    setCursor(cursorOf(at))
     if (hovered) {
       hovered = null
       redraw()
@@ -2267,7 +2894,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const at = zoneAt(x, y)
     if (!at) return false
     const el = selected!
-    const r = el.getBoundingClientRect()
+    const r = selectedRect(el)
     canvas = {
       zone: at,
       el,
@@ -2307,35 +2934,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       canvas!.props.add(prop)
       style.setProperty(prop, `${value}px`)
     }
+    const kind = z.kind === "size" ? 1 : z.kind === "padding" ? 2 : 3
+    const idx = z.kind === "size" ? DIRS.indexOf(z.dir as (typeof DIRS)[number]) : z.side
+    const flags = (shift ? 1 : 0) | (alt ? 2 : 0) | (edges.content ? 4 : 0)
+    if (engine) engine.resize(kind, idx, dx, dy, w0, h0, flags, edges.packed, resizeOut)
+    else resizeJs(kind, idx, dx, dy, w0, h0, flags, edges.packed, resizeOut)
+    const mask = resizeOut[0]! | 0
     if (z.kind === "size") {
-      const by = alt ? 2 : 1
-      const sx = z.dir.includes("e") ? 1 : z.dir.includes("w") ? -1 : 0
-      const sy = z.dir.includes("s") ? 1 : z.dir.includes("n") ? -1 : 0
-      let w = w0 + sx * dx * by,
-        h = h0 + sy * dy * by
-      if (shift && sx && sy && w0 && h0) {
-        if (Math.abs(w / w0) > Math.abs(h / h0)) h = (w * h0) / w0
-        else w = (h * w0) / h0
-      }
-      const { pad, border, content } = edges
-      const extraW = content ? pad[1]! + pad[3]! + border[1]! + border[3]! : 0
-      const extraH = content ? pad[0]! + pad[2]! + border[0]! + border[2]! : 0
-      const cw = Math.max(1, Math.round(w - extraW)),
-        ch = Math.max(1, Math.round(h - extraH))
-      if (sx) set("width", cw)
-      if (sy) set("height", ch)
-      canvas.size = [sx ? cw + extraW : w0, sy ? ch + extraH : h0]
+      if (mask & 1) set("width", resizeOut[1]!)
+      if (mask & 2) set("height", resizeOut[2]!)
+      canvas.size = [resizeOut[3]!, resizeOut[4]!]
     } else {
-      const { side, kind } = z
-      // Padding grows as its edge moves inward, margin as it moves outward.
-      const out = (side === 0 || side === 3 ? -1 : 1) * (side % 2 ? dx : dy)
-      const was = (kind === "padding" ? edges.pad : edges.margin)[side]!
-      const value = Math.max(0, Math.round(was + (kind === "padding" ? -out : out)))
-      for (const s of linkedSides(kind === "padding" ? edges.pad : edges.margin, side, shift, alt))
-        set(`${kind}-${SIDES[s]}`, value)
+      const value = resizeOut[1]!
+      for (let s = 0; s < 4; s++) if (mask & (1 << s)) set(`${z.kind}-${SIDES[s]}`, value)
+      edgesFor = null
     }
-    surface.style.cursor = cursorOf(z)
-    edgesFor = panelFor = barFor = null
+    setCursor(cursorOf(z))
+    selRect = panelFor = null
     redraw()
   }
   function endCanvas(keep: boolean) {
@@ -2424,6 +3039,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!frame && !probing) frame = requestAnimationFrame(draw)
   }
   function changed() {
+    selRect = null
     redraw()
     fillPanel()
     env.onChange?.({ rev, undo: done.length > 0, redo: undone.length > 0, selected: selected && nameOf(selected) })
@@ -2485,6 +3101,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       dy: 0,
       slot: null,
     }
+    resetDragCache()
     scroller = requestAnimationFrame(autoScroll)
   }
   function holdKeys(e: PointerEvent | KeyboardEvent) {
@@ -2553,7 +3170,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (by) {
       const was = scrollY
       scrollBy(0, by)
-      if (scrollY !== was) updateDrag(drag.x, drag.y)
+      if (scrollY !== was) {
+        resetDragCache()
+        updateDrag(drag.x, drag.y)
+      }
     }
     scroller = requestAnimationFrame(autoScroll)
   }
@@ -2573,6 +3193,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
     }
     drag = null
+    dragCache = null
     dragPeers.clear()
     delete surface.dataset.drag
     // Back where it started without a transition, then with the page's own, so that nothing glides back.
@@ -2597,7 +3218,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
   }
   const blank = (el: Element) =>
-    el.children.length > 0 && !ownsText(el) && !REPLACED.test(el.tagName) && !el.matches("a,[role=button]")
+    el.children.length > 0 &&
+    !ownsText(el) &&
+    !REPLACED.test(el.tagName) &&
+    el.tagName !== "A" &&
+    el.getAttribute("role") !== "button"
   function choose(items: Element[]) {
     selected = items[0] ?? null
     peers = items.slice(1)
@@ -2611,12 +3236,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     let candidates = marquee?.candidates
     if (!candidates) {
       candidates = []
-      for (const el of doc.body.querySelectorAll("*")) {
+      const all = doc.body.getElementsByTagName("*")
+      const vh = innerHeight,
+        vw = innerWidth
+      for (let i = 0, len = all.length; i < len; i++) {
+        const el = all[i]!
         const rect = el.getBoundingClientRect()
         if (
-          rect.top < innerHeight &&
+          rect.top < vh &&
           rect.bottom > 0 &&
-          rect.left < innerWidth &&
+          rect.left < vw &&
           rect.right > 0 &&
           rect.width &&
           rect.height &&
@@ -2628,34 +3257,46 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           candidates.push({ el, rect })
       }
     }
-    const hits: Element[] = []
+    const hits: number[] = []
     let packed = marquee?.packed
     if (engine && candidates.length <= engine.capacity) {
       if (!packed) {
         // The fifth number is the index just past the candidate's last descendant among the candidates.
-        const rects = new Float64Array(candidates.length * 5)
+        const len = candidates.length
+        const rects = new Float64Array(len * 5)
         const open: number[] = []
-        for (const [i, { el, rect }] of candidates.entries()) {
+        for (let i = 0; i < len; i++) {
+          const { el, rect } = candidates[i]!
           while (open.length && !candidates[open.at(-1)!]!.el.contains(el)) rects[open.pop()! * 5 + 4] = i
           open.push(i)
-          rects.set([rect.left, rect.top, rect.right, rect.bottom, candidates.length], i * 5)
+          const k = i * 5
+          rects[k] = rect.left
+          rects[k + 1] = rect.top
+          rects[k + 2] = rect.right
+          rects[k + 3] = rect.bottom
+          rects[k + 4] = len
         }
-        packed = { rects, out: new Uint32Array(candidates.length) }
+        packed = { rects, out: new Uint32Array(len) }
       }
       const { rects, out } = packed
       const found = engine.enclosed(rects, candidates.length, box.left, box.top, box.right, box.bottom, out)
-      for (const i of out.subarray(0, found)) hits.push(candidates[i]!.el)
-    } else
-      for (const { el, rect } of candidates) {
+      for (let i = 0; i < found; i++) hits.push(out[i]!)
+    } else {
+      let lastHit: Element | null = null
+      for (let i = 0, len = candidates.length; i < len; i++) {
+        const { el, rect } = candidates[i]!
         if (
           rect.left >= box.left &&
           rect.top >= box.top &&
           rect.right <= box.right &&
           rect.bottom <= box.bottom &&
-          !hits.at(-1)?.contains(el)
-        )
-          hits.push(el)
+          !lastHit?.contains(el)
+        ) {
+          hits.push(i)
+          lastHit = el
+        }
       }
+    }
     marquee = { box, candidates, hits, packed }
     redraw()
   }
@@ -2684,10 +3325,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       holdKeys(e)
       return updateDrag(e.clientX, e.clientY)
     }
-    if (press || hoverCanvas(e.clientX, e.clientY)) return
+    if (press || (selected && hoverCanvas(e.clientX, e.clientY))) return
     const hit = pick(e.clientX, e.clientY)
     const over = hit && !blank(hit) ? hit : null
-    surface.style.cursor = over ? "grab" : "crosshair"
+    setCursor(over ? "grab" : "crosshair")
     if (over !== hovered) {
       hovered = over
       redraw()
@@ -2701,9 +3342,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (drag) return endDrag(true)
     if (!was) return
     if (marquee) {
-      const { hits } = marquee
+      const { hits, candidates } = marquee
       marquee = null
-      return choose(hits)
+      return choose(hits.map((i) => candidates[i]!.el))
     }
     const item = was.under
     if (item && e.shiftKey) {
@@ -3100,15 +3741,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   const onScroll = (e?: Event) => {
+    selRect = null
+    if (drag) resetDragCache()
     if (e?.type === "resize") {
       sizes.clear()
+      openSizes.clear()
+      chrome = null
       barFor = null
+      lastCardCss = lastNavCss = ""
     }
     if (selected || hovered || drag || marquee || editing || glides.size) redraw()
   }
   function start() {
     if (active) return
     active = true
+    surfaceCursor = ""
     card.hidden = nav.hidden = true
     env.layer.append(root)
     addEventListener("keydown", onKey, true)
@@ -3123,6 +3770,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     finishEdits(true)
     endDrag(false)
     active = false
+    surfaceCursor = ""
+    selRect = null
     peers = []
     marquee = press = hovered = selected = zone = null
     removeEventListener("keydown", onKey, true)
