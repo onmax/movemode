@@ -1428,7 +1428,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const swatches = palette.querySelector<HTMLElement>(".mv-swatches")!
   const see = palette.querySelector<HTMLElement>(".mv-see")!
   const otherColor = palette.querySelector<HTMLInputElement>(".mv-other input")!
-  panel.append(veil, palette)
+  // Outside the card: its backdrop-filter and overflow would clip a fixed popover.
+  root.append(veil, palette)
   let paletteOf: { swatch: HTMLInputElement; prop: string; now: string } | null = null
   // Focus moved by opening the palette shows nothing on the page; a swatch the pointer or the keys reach previews.
   let quiet = false
@@ -1722,7 +1723,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     },
     { passive: false },
   )
-  // Nothing done in the card reaches the page's own handlers.
+  // Nothing done in the card or the palette over it reaches the page's own handlers.
   for (const type of [
     "pointerdown",
     "pointerup",
@@ -1740,7 +1741,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     "paste",
     "wheel",
   ])
-    card.addEventListener(type, (e) => e.stopPropagation())
+    for (const box of [card, palette, veil]) box.addEventListener(type, (e) => e.stopPropagation())
 
   // The card moves by its empty area, as a window does, and not by a button or a field.
   card.addEventListener(
@@ -2589,7 +2590,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (busy) return
     if (from instanceof HTMLElement && (from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName)))
       return
-    if (from instanceof Node && panel.contains(from)) return
+    if (from instanceof Node && (panel.contains(from) || palette.contains(from))) return
     // A key on the host's own interface is the host's, even with an element selected.
     if (from instanceof Element && !root.contains(from) && !env.isPage(from)) return
     // In the bar, Tab moves between its buttons and Escape leaves them for the selection on the page.
@@ -3021,7 +3022,7 @@ export const MOVE_CSS: string =
   "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong,inherit)}}.mv-tool[aria-pressed=true]{background:var(--mv-float-pressed,color-mix(in oklab,currentColor 9%,transparent));color:var(--mv-strong,inherit)}" +
   ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   // The page's palette, open from a color field's swatch over a veil that takes the click that closes it.
-  ".mv-veil{position:fixed;inset:0}.mv-palette{position:fixed;width:228px;padding:8px}" +
+  ".mv-veil{position:fixed;inset:0;pointer-events:auto}.mv-palette{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));position:fixed;width:228px;padding:8px;color-scheme:dark}" +
   ".mv-swatches{display:grid;grid-template-columns:repeat(8,20px);gap:6px}" +
   ".mv-chip{all:unset;box-sizing:border-box;width:20px;height:20px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--mv-ring);cursor:pointer;transition:scale 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
   "@media(hover:hover){.mv-chip:hover{scale:1.1}}.mv-chip[aria-pressed=true],.mv-chip:focus-visible{outline:2px solid var(--mv-strong);outline-offset:1px}" +

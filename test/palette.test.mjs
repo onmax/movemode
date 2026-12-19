@@ -21,6 +21,18 @@ const panelOpen = (read) =>
 async function open(page, name) {
   await inFrame(page).getByLabel(`${name} picker`, { exact: true }).click()
   await palette(page, name).waitFor()
+  // Each corner of the palette, inside its rounding, is on top, so nothing around it clips or covers it.
+  const hidden = await inFrame(page).evaluate(() => {
+    const root = document.querySelector("my-review").shadowRoot
+    const box = root.querySelector(".mv-palette").getBoundingClientRect()
+    return [
+      [box.left + 12, box.top + 12],
+      [box.right - 12, box.top + 12],
+      [box.left + 12, box.bottom - 12],
+      [box.right - 12, box.bottom - 12],
+    ].filter(([x, y]) => !root.elementFromPoint(x, y)?.closest(".mv-palette"))
+  })
+  assert.deepEqual(hidden, [], "every corner of the palette shows")
 }
 
 async function styling(run, html = PAGE, selector = "#p1") {
@@ -51,7 +63,7 @@ test("the palette lists the landing page's colors, most used first, with the cus
   )
 })
 
-const current = (read) => shadow(read, (root) => root.querySelector(".mv-name [aria-current]").textContent)
+const current = (read) => shadow(read, (root) => root.querySelector(".mv-card").getAttribute("aria-label"))
 const focused = (read) => shadow(read, (root) => root.activeElement?.getAttribute("aria-label") ?? null)
 const chip = (page, color) => palette(page, "Background color").getByRole("button", { name: color, exact: true })
 
