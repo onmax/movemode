@@ -520,3 +520,39 @@ test("a field's glyph sits inside it: typing writes the style, and dragging the 
     assert.equal(await styleAttr(read, "#p1"), null)
   })
 })
+
+test("in a short viewport the open card fits inside it, its bar stays on top and its panel scrolls, clear of the selection", async () => {
+  const html = PAGE.replace(
+    "</body>",
+    '<div id="wide" style="position:absolute;left:10px;right:10px;top:150px;height:40px;background:#eee">Wide</div></body>',
+  )
+  await styling(async ({ page, read }) => {
+    for (const [height, selector] of [
+      [320, "#p1"],
+      [260, "#a"],
+      [420, "#wide"],
+    ]) {
+      await page.setViewportSize({ width: 900, height })
+      await read((s) => window.tool.select(document.querySelector(s)), selector)
+      const { card, bar, body, el, view } = await read(async (s) => {
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+        const root = document.querySelector("my-review").shadowRoot
+        const panelBody = root.querySelector(".mv-panel-body")
+        return {
+          card: root.querySelector(".mv-card").getBoundingClientRect().toJSON(),
+          bar: root.querySelector(".mv-bar").getBoundingClientRect().toJSON(),
+          body: [panelBody.scrollHeight, panelBody.clientHeight],
+          el: document.querySelector(s).getBoundingClientRect().toJSON(),
+          view: innerHeight,
+        }
+      }, selector)
+      const at = `${selector} at ${height}px ${JSON.stringify({ card, el })}`
+      assert.equal(view, height)
+      assert.ok(card.top >= 8 && card.bottom <= height - 8, at)
+      assert.ok(bar.top >= card.top && bar.bottom <= card.top + 40, at)
+      const covers = card.left < el.right && el.left < card.right && card.top < el.bottom && el.top < card.bottom
+      assert.ok(!covers, at)
+      if (height < 400) assert.ok(body[0] > body[1], `the panel scrolls ${at}`)
+    }
+  }, html)
+})

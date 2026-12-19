@@ -28,9 +28,11 @@ async function open(width, height = 800, search = "") {
   page.on("pageerror", (error) => errors.push(String(error)))
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()))
   await page.goto(URL + search)
+  // The page and the tool run in a frame that ends above the dock, and the dock is in the page around it.
+  const site = page.frames()[1]
   const demo = page.locator("movemode-demo")
   const box = (selector) =>
-    page.evaluate((s) => {
+    site.evaluate((s) => {
       const el = document.querySelector(s)
       el.scrollIntoView({ block: "center" })
       return el.getBoundingClientRect().toJSON()
@@ -41,8 +43,8 @@ async function open(width, height = 800, search = "") {
     await page.mouse.click(r.x + r.width * 0.8, r.y + Math.min(12, r.height / 2), options)
   }
   const current = async () => {
-    await page.evaluate(() => new Promise(requestAnimationFrame))
-    return page.locator("move-mode .mv-card").getAttribute("aria-label")
+    await site.evaluate(() => new Promise(requestAnimationFrame))
+    return site.locator("move-mode .mv-card").getAttribute("aria-label")
   }
   const elements = async () => Number((await demo.locator(".els").textContent()).replaceAll(",", ""))
   const toggle = demo.locator(".pill [data-do=changes]")
@@ -54,7 +56,7 @@ async function open(width, height = 800, search = "") {
         el.getBoundingClientRect().toJSON(),
       ),
     )
-  return { page, demo, errors, box, click, current, elements, toggle, count, chrome }
+  return { page, site, demo, errors, box, click, current, elements, toggle, count, chrome }
 }
 
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -66,7 +68,7 @@ const waitForReadout = (page) =>
   )
 
 test("the page shows the whole stack, keeps its own interface out of the page's way and writes every edit up for the agent", async () => {
-  const { page, demo, errors, box, click, current, toggle, count, chrome } = await open(1280)
+  const { page, site, demo, errors, box, click, current, toggle, count, chrome } = await open(1280)
   assert.ok(await demo.locator("#hint").isHidden(), "the shortcuts open only from ?")
   const help = demo.locator(".pill [data-do=help]")
   await page.keyboard.press("?")
@@ -99,25 +101,29 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   assert.equal(await count(), "Changes 0")
   await click("h1")
   assert.equal(await current(), "h1")
-  assert.ok(await page.locator("move-mode .mv-panel").isHidden(), "the style panel starts folded into the bar")
-  await page.locator("move-mode .mv-bar [data-do=style]").click()
-  await page.locator("move-mode .mv-panel").waitFor()
+  assert.ok(await site.locator("move-mode .mv-panel").isHidden(), "the style panel starts folded into the bar")
+  await site.locator("move-mode .mv-bar [data-do=style]").click()
+  await site.locator("move-mode .mv-panel").waitFor()
   const covered = {
-    heading: await page.locator("h1").boundingBox(),
-    card: await page.locator("move-mode .mv-card").boundingBox(),
+    heading: await site.locator("h1").boundingBox(),
+    card: await site.locator("move-mode .mv-card").boundingBox(),
   }
   for (const part of await chrome())
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
+  // The page's frame, and so all of the tool, ends above the pill.
+  const pillTop = (await demo.locator(".pill").boundingBox()).y
+  const frame = await page.locator("iframe").boundingBox()
+  assert.ok(frame.y + frame.height <= pillTop - 8, JSON.stringify({ frame, pillTop }))
 
   // The parent button selects the element that holds the heading.
-  await page.locator("move-mode .mv-bar [data-do=parent]").click()
+  await site.locator("move-mode .mv-bar [data-do=parent]").click()
   assert.match(await current(), /hero-copy/)
 
   // Double-click a word in a heading, select it and bold it.
   await click("h1", { clickCount: 2, delay: 20 })
-  await page.evaluate(() => {
+  await site.evaluate(() => {
     const text = document.querySelector("h1").firstChild
     const range = document.createRange()
     range.setStart(text, text.data.indexOf("reports"))
@@ -127,11 +133,11 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   })
   await page.keyboard.press("Control+B")
   await page.keyboard.press("Enter")
-  assert.match(await page.evaluate(() => document.querySelector("h1").innerHTML), /<strong>reports<\/strong>/)
+  assert.match(await site.evaluate(() => document.querySelector("h1").innerHTML), /<strong>reports<\/strong>/)
 
   // Each price with its card open: the card never covers the element it edits.
   const frames = () =>
-    page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+    site.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
   // Closed, the card is the bar above the price, so the next price is free to click.
   await page.keyboard.press("s")
   for (const nth of [1, 2, 3]) {
@@ -140,15 +146,15 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
     assert.equal(await current(), "p.price")
     await page.keyboard.press("s")
     await frames()
-    const price = await page.locator(`.plan:nth-child(${nth}) .price`).boundingBox()
-    const card = await page.locator("move-mode .mv-card").boundingBox()
+    const price = await site.locator(`.plan:nth-child(${nth}) .price`).boundingBox()
+    const card = await site.locator("move-mode .mv-card").boundingBox()
     assert.ok(!overlap(card, price), `price ${nth} ${JSON.stringify({ card, price })}`)
     await page.keyboard.press("s")
     await frames()
   }
 
   // Duplicate a card.
-  const cards = () => page.evaluate(() => document.querySelectorAll(".feature").length)
+  const cards = () => site.evaluate(() => document.querySelectorAll(".feature").length)
   const before = await cards()
   const card = await box(".feature:nth-child(2)")
   await page.mouse.click(card.x + 8, card.y + 8)
@@ -157,11 +163,11 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
 
   // Font size 20 in the style panel, which opens from the bar's style button.
   await click("#features h2")
-  const styleButton = page.locator("move-mode .mv-bar [data-do=style]")
+  const styleButton = site.locator("move-mode .mv-bar [data-do=style]")
   if ((await styleButton.getAttribute("aria-expanded")) !== "true") await styleButton.click()
-  await page.getByLabel("Font size", { exact: true }).fill("20")
+  await site.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
-  assert.equal(await page.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
+  assert.equal(await site.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
   assert.equal(await count(), "Changes 3")
   // Folded again, so the card is only the bar and leaves the stats below free to drag.
   await styleButton.click()
@@ -280,8 +286,8 @@ test("?stress opens the page with 5,000 more elements, timed on the Rust engine,
   const plain = await open(1280)
   const normal = await plain.elements()
   await plain.page.close()
-  const { page, demo, errors, elements, box } = await open(1280, 800, "?stress")
-  assert.equal(await page.evaluate(() => document.querySelectorAll("[data-stress] *").length), 5000)
+  const { page, site, demo, errors, elements, box } = await open(1280, 800, "?stress")
+  assert.equal(await site.evaluate(() => document.querySelectorAll("[data-stress] *").length), 5000)
   await page.waitForFunction(
     (n) =>
       Number(document.querySelector("movemode-demo").shadowRoot.querySelector(".els").textContent.replaceAll(",", "")) >
@@ -299,7 +305,7 @@ test("?stress opens the page with 5,000 more elements, timed on the Rust engine,
 })
 
 test("at 390px the pill, the agent sheet and the style sheet stay inside the viewport", async () => {
-  const { page, demo, errors, click, toggle } = await open(390)
+  const { page, site, demo, errors, click, toggle } = await open(390)
   const inside = async (locator) => {
     const r = await locator.boundingBox()
     assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 800, JSON.stringify(r))
@@ -322,17 +328,13 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
   await page.keyboard.press("Escape")
   assert.ok(await demo.locator("#agent").isHidden())
 
-  // The style panel is a sheet at the bottom, and the pill rides above it.
+  // The style panel is a sheet at the bottom of the page's frame, which ends above the pill.
   await click("h1")
   await page.keyboard.press("s")
-  const styles = await inside(page.locator("move-mode .mv-card"))
-  assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, 800])
-  await page.waitForFunction(
-    (top) =>
-      document.querySelector("movemode-demo").shadowRoot.querySelector(".pill").getBoundingClientRect().bottom <= top,
-    styles.y,
-  )
-  await inside(demo.locator(".pill"))
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  const styles = await inside(site.locator("move-mode .mv-card"))
+  const frame = await page.locator("iframe").boundingBox()
+  assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, frame.y + frame.height])
+  assert.ok(styles.y + styles.height <= (await inside(demo.locator(".pill"))).y, JSON.stringify({ styles, pill }))
+  assert.equal(await site.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
 })

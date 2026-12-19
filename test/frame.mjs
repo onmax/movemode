@@ -50,7 +50,7 @@ export async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
     await context.route("**/*", (route) =>
       route.fulfill({
         contentType: "text/html; charset=utf-8",
-        body: `<style>body{margin:0}iframe{border:0;width:100vw;height:600px;display:block}</style>
+        body: `<style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style>
         <iframe sandbox="allow-scripts" srcdoc="${doc.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"></iframe>`,
       }),
     )

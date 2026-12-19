@@ -129,7 +129,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
-    `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
+    `<button type="button" data-do="text" aria-label="Edit text" aria-pressed="false" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
     `<button type="button" data-do="style" aria-label="Style" aria-expanded="false" title="Style (S)" aria-keyshortcuts="S">${icon('<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>')}</button>` +
     `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>')}</button>` +
     `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M4 6h16"/><path d="M18 6v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6"/>')}</button>`
@@ -168,7 +168,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dy: number
     slot: Slot | null
   } | null = null
-  let editing: { el: Element; finish: (keep: boolean) => void; place: () => void } | null = null
+  // `place` puts the formatting strip by the words and gives back where it went.
+  let editing: { el: Element; finish: (keep: boolean) => void; place: () => DOMRect } | null = null
   // `from` is what was selected before the first click of a double-click, so a second one climbs from there.
   let lastClick: { el: Element | null; at: number; from: Element | null } = { el: null, at: 0, from: null }
   let frame = 0
@@ -730,7 +731,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const w = strip.offsetWidth,
         h = strip.offsetHeight
       const top = r.top - h - 8 > 4 ? r.top - h - 8 : r.bottom + 8
-      strip.style.cssText = `left:${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px;top:${Math.max(4, Math.min(innerHeight - h - 4, top))}px`
+      const x = Math.max(4, Math.min(innerWidth - w - 4, r.left)),
+        y = Math.max(4, Math.min(innerHeight - h - 4, top))
+      strip.style.cssText = `left:${x}px;top:${y}px`
+      return new DOMRect(x, y, w, h)
     }
     // The strip is placed in the next frame, with the outline, after the page's layout is read.
     const edited = () => {
@@ -1474,11 +1478,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     seeColor(now)
     veil.hidden = palette.hidden = false
     swatch.setAttribute("aria-expanded", "true")
-    // Under the swatch, or over it when the screen ends first, and moved back by any offset an ancestor adds.
+    // Under the swatch, else over it, else beside the card at the swatch's height, always inside the screen, and moved
+    // back by any offset an ancestor adds.
     const at = swatch.getBoundingClientRect()
-    const x = Math.max(8, Math.min(at.left - 8, innerWidth - palette.offsetWidth - 8))
-    const below = at.bottom + 6 + palette.offsetHeight <= innerHeight - 8
-    const y = Math.max(8, below ? at.bottom + 6 : at.top - 6 - palette.offsetHeight)
+    const w = palette.offsetWidth,
+      h = palette.offsetHeight
+    const keepX = (x: number) => Math.max(8, Math.min(innerWidth - w - 8, x))
+    const keepY = (y: number) => Math.max(8, Math.min(innerHeight - h - 8, y))
+    let x = keepX(at.left - 8),
+      y = at.bottom + 6
+    if (y + h > innerHeight - 8) y = at.top - 6 - h
+    if (y < 8) {
+      const box = card.getBoundingClientRect()
+      x = keepX(box.right + 6 + w <= innerWidth - 8 ? box.right + 6 : box.left - 6 - w)
+      y = keepY(at.top + at.height / 2 - h / 2)
+    }
     palette.style.left = `${x}px`
     palette.style.top = `${y}px`
     const off = palette.getBoundingClientRect()
@@ -1697,21 +1711,28 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!bar.hidden) styleButton.focus()
   }
   /**
-   * Where a card `w` × `h` goes so that it doesn't cover the element at `r`: beside it when the panel is open, above or
-   * below it when the card is only the bar, and where it covers the least when nothing fits.
+   * Where a card `w` × `h` goes so that it doesn't cover the element at `r`, as `[x, y, height]`: beside it when the
+   * panel is open, above or below it when the card is only the bar. An open card with no room beside is shortened to
+   * fit above or below, and its panel scrolls; it covers the element only when even that leaves no room.
    */
-  function cardSpot(r: DOMRect, w: number, h: number, open: boolean): [number, number] {
-    const keep = (x: number, y: number): [number, number] => [
-      Math.max(4, Math.min(innerWidth - w - 4, x)),
-      Math.max(4, Math.min(innerHeight - h - 4, y)),
+  function cardSpot(r: DOMRect, w: number, h: number, open: boolean): [number, number, number] {
+    const keep = (x: number, y: number, tall = h): [number, number, number] => [
+      Math.max(8, Math.min(innerWidth - w - 8, x)),
+      Math.max(8, Math.min(innerHeight - tall - 8, y)),
+      tall,
     ]
     const beside = [keep(r.right + 8, r.top), keep(r.left - 8 - w, r.top)]
     const across = [keep(r.left, r.top - 8 - h), keep(r.left, r.bottom + 8)]
     const order = open ? [...beside, ...across] : [...across, ...beside]
-    const cover = ([x, y]: [number, number]) =>
+    const cover = ([x, y, tall]: [number, number, number]) =>
       Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) *
-      Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
-    return order.reduce((best, it) => (cover(it) < cover(best) ? it : best))
+      Math.max(0, Math.min(y + tall, r.bottom) - Math.max(y, r.top))
+    const best = order.reduce((least, it) => (cover(it) < cover(least) ? it : least))
+    if (!open || !cover(best)) return best
+    const above = Math.min(h, r.top - 16),
+      below = Math.min(h, innerHeight - r.bottom - 16)
+    if (Math.max(above, below) < 160) return best
+    return above > below ? keep(r.left, r.top - 8 - above, above) : keep(r.left, r.bottom + 8, below)
   }
   panel.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) foldPanel()
@@ -1773,6 +1794,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     true,
   )
   const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
+  const textButton = bar.querySelector<HTMLButtonElement>("[data-do=text]")!
   // What the bar last showed, so that it is written again only when that changes.
   let barShown: typeof barFor = null
   const sizes = new Map<string, [number, number]>()
@@ -1836,7 +1858,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         el.style.cssText = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
       }
       while (i < kids.length) (kids[i++] as HTMLElement).style.display = "none"
-      const row = !selected || !!drag || !!editing || !!marquee || peers.length > 0
+      const row = !selected || !!drag || !!marquee || peers.length > 0
       if (bar.hidden !== row) bar.hidden = row
       // While the bar is away, an open panel stays where it was.
       if (card.hidden !== (row && panel.hidden)) card.hidden = !card.hidden
@@ -1849,9 +1871,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     for (const el of peers) outline(el, "mv-sel")
     if (editing) {
-      outline(editing.el, "mv-editing")
-      editing.place()
-      return flush()
+      // The card stays by the words with its bar, clear of them and of the formatting strip.
+      const r = outline(editing.el, "mv-editing")
+      const size = cardSize(true)
+      const strip = editing.place()
+      showBar(editing.el)
+      flush()
+      const top = Math.min(r.top, strip.top),
+        left = Math.min(r.left, strip.left)
+      return placeCard(
+        new DOMRect(left, top, Math.max(r.right, strip.right) - left, Math.max(r.bottom, strip.bottom) - top),
+        size,
+      )
     }
     if (drag) {
       drawBox("mv-origin", drag.origin.x - scrollX, drag.origin.y - scrollY, drag.origin.w, drag.origin.h)
@@ -1895,22 +1926,26 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return placeCard(r, size)
     }
     drawCanvas(r)
-    const info = barOf(selected)
-    const { name } = info
     // Every read comes before the first write, so that the frame lays out once.
     const size = cardSize(true)
-    if (barShown?.name !== name) card.setAttribute("aria-label", name)
-    if (barShown !== info) {
-      barShown = info
-      for (const button of barButtons) {
-        const off = !info.able[button.dataset.do!]
-        if (button.disabled !== off) button.disabled = off
-      }
-      const axis = info.across ? "x" : "y"
-      if (bar.dataset.axis !== axis) bar.dataset.axis = axis
-    }
+    showBar(selected)
     flush()
     placeCard(r, size)
+  }
+  /** Writes what the bar shows for `el`, when that changed: its name, the buttons it can use, and the edit button. */
+  function showBar(el: Element) {
+    const info = barOf(el)
+    if (barShown?.name !== info.name) card.setAttribute("aria-label", info.name)
+    const writing = String(!!editing)
+    if (textButton.getAttribute("aria-pressed") !== writing) textButton.setAttribute("aria-pressed", writing)
+    if (barShown === info) return
+    barShown = info
+    for (const button of barButtons) {
+      const off = !info.able[button.dataset.do!]
+      if (button.disabled !== off) button.disabled = off
+    }
+    const axis = info.across ? "x" : "y"
+    if (bar.dataset.axis !== axis) bar.dataset.axis = axis
   }
   // Where the user dragged the card. It stays there, inside the viewport, until nothing is selected.
   let pinned: [number, number] | null = null
@@ -1929,13 +1964,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       card.style.cssText = ""
       size = [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
     }
-    const room = innerHeight - 8
+    // The card never runs past the screen: a panel taller than the room scrolls under the bar.
+    const room = innerHeight - 16
     const w = size[0],
       h = Math.min(size[1], room)
-    const [x, y] = pinned
-      ? [Math.max(4, Math.min(innerWidth - w - 4, pinned[0])), Math.max(4, Math.min(innerHeight - h - 4, pinned[1]))]
+    const [x, y, tall] = pinned
+      ? [Math.max(8, Math.min(innerWidth - w - 8, pinned[0])), Math.max(8, Math.min(innerHeight - h - 8, pinned[1])), h]
       : cardSpot(r, w, h, !panel.hidden)
-    card.style.cssText = `left:${x}px;top:${y}px;max-height:${room}px`
+    card.style.cssText = `left:${x}px;top:${y}px;max-height:${tall < h ? tall : room}px`
   }
   // What the bar shows for the selection: read again only when the selection or the page changes.
   let barFor: {
@@ -2569,11 +2605,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     style: () => togglePanel(),
     remove: (el) => remove(el),
   }
+  // While words are edited, the bar keeps their focus and selection: the style button leaves the editing on, the edit
+  // button ends it, and any other button ends it before it acts.
+  bar.addEventListener("mousedown", (e) => {
+    if (editing && e.target instanceof Element && e.target.closest("button")) e.preventDefault()
+  })
   bar.addEventListener("click", (e) => {
     const button = e.target instanceof Element ? e.target.closest("button") : null
     if (!button || !selected) return
-    if (button.dataset.do === "parent") hovered = null
-    acts[button.dataset.do!]!(selected)
+    const act = button.dataset.do!
+    if (editing && act !== "style") {
+      editing.finish(true)
+      if (act === "text") return
+    }
+    if (act === "parent") hovered = null
+    acts[act]!(selected)
   })
   // The parent button under the pointer or the focus outlines the element it selects.
   const point = (e: Event) => {

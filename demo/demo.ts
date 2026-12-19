@@ -12,6 +12,7 @@ button{all:unset;box-sizing:border-box;cursor:pointer}
 svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 kbd{display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;background:var(--tint);font:500 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center}
 .dock{position:fixed;left:50%;bottom:64px;translate:-50% 0;width:max-content;max-width:calc(100vw - 16px)}
+:host([data-shell]) .dock{bottom:12px}
 .pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid rgb(255 255 255/12%);border-radius:12px;background:rgb(17 17 17/92%);box-shadow:0 8px 24px rgb(0 0 0/25%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#d4d4d4;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
 .pill i{flex:none;width:4px}
 .pill button{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;transition:background-color 150ms var(--ease),color 150ms var(--ease)}
@@ -88,7 +89,13 @@ const MOD = MAC ? "⌘" : "Ctrl "
 const STRESS = 5000
 const SAMPLES = 120
 
+// `pnpm demo` shows the page in a frame that ends above the dock, so nothing of the page or the tool goes under it.
+// The dock then lives in the frame's parent, and its keys, clicks and clipboard are that window's. Loaded into a page
+// on its own, as the docs playground does, the dock floats over the page.
+const shell = frameElement?.hasAttribute("data-movemode-page") ? frameElement : null
+const dockWindow = (shell?.ownerDocument.defaultView ?? window) as Window & typeof globalThis
 const host = document.createElement("movemode-demo")
+host.toggleAttribute("data-shell", !!shell)
 const shadow = host.attachShadow({ mode: "open" })
 shadow.innerHTML = `<style>${MOVE_CSS}${CSS}</style>
 <div class="dock">
@@ -145,27 +152,30 @@ const agentOpen = () => !$("#agent").hidden
 const fromDemo = (e: Event) => e.composedPath().includes(host)
 
 // Registered before the tool's own listeners, so the demo's keys and Escape on its panels come first, and keys pressed
-// on the demo's controls reach only them.
-addEventListener(
-  "keydown",
-  (e) => {
-    const from = e.composedPath()[0]
-    const typing =
-      from instanceof HTMLElement && (from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName))
-    const ours = fromDemo(e)
-    if (e.key === "Escape" && (ours || !typing) && (agentOpen() || hintOpen())) {
-      if (agentOpen()) showAgent(false, ours)
-      else showHint(false)
-      e.preventDefault()
-    } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && /^[mM?]$/.test(e.key)) {
-      if (e.key === "?") showHint(!hintOpen())
-      else setMoving(!moving)
-      e.preventDefault()
-    } else if (!ours || (!typing && (e.metaKey || e.ctrlKey) && /^[yz]$/i.test(e.key))) return
-    e.stopImmediatePropagation()
-  },
-  true,
-)
+// on the demo's controls reach only them. In the frame's parent, which the tool doesn't listen to, the demo undoes and
+// redoes itself. Elements there come from another window, so no `instanceof` here.
+const onKey = (e: KeyboardEvent) => {
+  const from = e.composedPath()[0] as Partial<HTMLElement>
+  const typing = !!from.isContentEditable || /^(input|textarea|select)$/i.test(from.tagName ?? "")
+  const ours = fromDemo(e)
+  const history = !typing && (e.metaKey || e.ctrlKey) && /^[yz]$/i.test(e.key)
+  if (e.key === "Escape" && (ours || !typing) && (agentOpen() || hintOpen())) {
+    if (agentOpen()) showAgent(false, ours)
+    else showHint(false)
+    e.preventDefault()
+  } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && /^[mM?]$/.test(e.key)) {
+    if (e.key === "?") showHint(!hintOpen())
+    else setMoving(!moving)
+    e.preventDefault()
+  } else if (history && e.currentTarget !== window) {
+    if (e.key.toLowerCase() === "z" && !e.shiftKey) tool.undo()
+    else tool.redo()
+    e.preventDefault()
+  } else if (!ours || history) return
+  e.stopImmediatePropagation()
+}
+addEventListener("keydown", onKey, true)
+if (shell) dockWindow.addEventListener("keydown", onKey, true)
 
 // The time the tool takes for each pointer move on the page, hover or drag: window capture runs before its handler on
 // its surface, window bubble after.
@@ -191,7 +201,18 @@ const tool = mountMove({
   onLeave: () => setMoving(false),
   say: (text) => (status.textContent = text),
 })
-document.documentElement.append(host)
+dockWindow.document.documentElement.append(host)
+// The frame ends a gap above the pill, however tall it wraps.
+if (shell) {
+  const dock = $(".dock")
+  const fit = () =>
+    dockWindow.document.documentElement.style.setProperty(
+      "--dock-room",
+      `${dockWindow.innerHeight - dock.getBoundingClientRect().top + 12}px`,
+    )
+  new dockWindow.ResizeObserver(fit).observe(dock)
+  dockWindow.addEventListener("resize", fit)
+}
 
 addEventListener("pointermove", (e) => {
   if (!movedAt || !onSurface(e)) return
@@ -215,18 +236,20 @@ function readout() {
   })
 }
 
-// On a narrow screen the card with the style panel open is a sheet at the bottom, so the pill rides above it.
+// On a narrow screen the card with the style panel open is a sheet at the bottom, so the pill rides above it, unless
+// the page's frame already ends above the pill.
 const toolRoot = document.querySelector("move-mode")!.shadowRoot!
 let lifted = 0
-new MutationObserver(() => {
-  const card = toolRoot.querySelector<HTMLElement>(".mv-card[data-open]:not([hidden])")
-  const lift = innerWidth < 640 && card ? card.offsetHeight : 0
-  if (lift !== lifted) $(".dock").style.setProperty("--lift", `${(lifted = lift)}px`)
-}).observe(toolRoot, {
-  subtree: true,
-  childList: true,
-  attributeFilter: ["hidden", "data-open"],
-})
+if (!shell)
+  new MutationObserver(() => {
+    const card = toolRoot.querySelector<HTMLElement>(".mv-card[data-open]:not([hidden])")
+    const lift = innerWidth < 640 && card ? card.offsetHeight : 0
+    if (lift !== lifted) $(".dock").style.setProperty("--lift", `${(lifted = lift)}px`)
+  }).observe(toolRoot, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["hidden", "data-open"],
+  })
 
 function setMoving(on: boolean) {
   moving = on
@@ -260,7 +283,7 @@ void createEngine(ENGINE_WASM)
   })
   .catch(() => ($(".engine").textContent = "JS"))
 
-if (new URLSearchParams(location.search).has("stress")) {
+if (new URLSearchParams(dockWindow.location.search).has("stress")) {
   const stress = Object.assign(document.createElement("section"), { ariaLabel: "Generated elements" })
   stress.dataset.stress = ""
   stress.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:24px 0"
@@ -452,15 +475,15 @@ async function shoot() {
 
 async function copy() {
   const text = agentText()
-  await navigator.clipboard.writeText(text).catch(() => {
+  await dockWindow.navigator.clipboard.writeText(text).catch(() => {
     // A sandboxed frame has no clipboard API. The old command still works there, from a selected field.
     const field = make("textarea")
     field.value = text
     shadow.append(field)
     field.select()
-    const copied = document.execCommand("copy")
+    const copied = dockWindow.document.execCommand("copy")
     field.remove()
-    if (!copied) parent.postMessage({ __drop: true, type: "copy", text }, "*")
+    if (!copied) dockWindow.parent.postMessage({ __drop: true, type: "copy", text }, "*")
   })
   const [label, done] = shadow.querySelectorAll<HTMLElement>(".stack>span")
   const copied = (on: boolean) => {
@@ -473,7 +496,7 @@ async function copy() {
 }
 
 shadow.addEventListener("click", (event) => {
-  const button = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null
+  const button = (event.target as Element).closest<HTMLElement>("button")
   if (!button) return
   const act = button.dataset.do
   if (act === "move") setMoving(!moving)

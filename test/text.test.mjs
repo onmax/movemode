@@ -249,3 +249,50 @@ test("a double-click into the words draws one outline round them, and the page k
     assert.equal(await ring(), "auto")
   })
 })
+
+test("while the words are edited the card keeps its bar, with the edit button pressed, clear of them and of the strip", async () => {
+  await editing(async ({ page, read }) => {
+    const shown = () =>
+      read(async () => {
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+        const root = document.querySelector("my-review").shadowRoot
+        const box = (el) => el.getBoundingClientRect().toJSON()
+        const bar = root.querySelector(".mv-bar")
+        return {
+          bar: bar.hidden ? null : box(bar),
+          card: box(root.querySelector(".mv-card")),
+          strip: root.querySelector(".mv-format") && box(root.querySelector(".mv-format")),
+          words: box(document.querySelector("#t")),
+          pressed: root.querySelector("[data-do=text]").getAttribute("aria-pressed"),
+          editing: document.querySelector("#t").hasAttribute("contenteditable"),
+        }
+      })
+    const covers = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    const click = async (act) => {
+      const r = await read(
+        (act) =>
+          document
+            .querySelector("my-review")
+            .shadowRoot.querySelector(`.mv-bar [data-do=${act}]`)
+            .getBoundingClientRect()
+            .toJSON(),
+        act,
+      )
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)
+    }
+    // Folded, and with the style panel opened from the bar, which leaves the editing on.
+    for (const open of [false, true]) {
+      if (open) await click("style")
+      const now = await shown()
+      assert.equal(now.editing, true)
+      assert.ok(now.bar && now.bar.width > 0, JSON.stringify(now))
+      assert.equal(now.pressed, "true")
+      assert.ok(!covers(now.card, now.words) && !covers(now.card, now.strip), JSON.stringify(now))
+    }
+    // The edit button ends the editing.
+    await click("text")
+    const after = await shown()
+    assert.equal(after.editing, false)
+    assert.equal(after.pressed, "false")
+  })
+})

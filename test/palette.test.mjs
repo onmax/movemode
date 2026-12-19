@@ -171,3 +171,30 @@ test("on a page of thousands of elements the palette reads the styles of 1,500 a
     assert.ok((await read(() => window.reads)) - first < 50, "the second opening reads the page from the cache")
   }, html)
 })
+
+test("near the bottom of a short viewport the palette opens where it fits, inside the viewport and off its swatch", async () => {
+  await styling(async ({ page, read }) => {
+    for (const height of [600, 380, 300, 240]) {
+      await page.setViewportSize({ width: 900, height })
+      await read(() => {
+        const body = document.querySelector("my-review").shadowRoot.querySelector(".mv-panel-body")
+        body.scrollTop = body.scrollHeight
+        return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+      })
+      await open(page, "Background color")
+      const [box, swatch] = await read(() => {
+        const root = document.querySelector("my-review").shadowRoot
+        return [
+          root.querySelector(".mv-palette").getBoundingClientRect().toJSON(),
+          root.querySelector("[aria-label='Background color picker']").getBoundingClientRect().toJSON(),
+        ]
+      })
+      const at = `${height}px ${JSON.stringify({ box, swatch })}`
+      assert.ok(box.top >= 8 && box.bottom <= height - 8 && box.left >= 8 && box.right <= 900 - 8, at)
+      const covers =
+        box.left < swatch.right && swatch.left < box.right && box.top < swatch.bottom && swatch.top < box.bottom
+      assert.ok(!covers, at)
+      await page.keyboard.press("Escape")
+    }
+  })
+})
