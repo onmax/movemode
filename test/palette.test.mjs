@@ -198,3 +198,31 @@ test("near the bottom of a short viewport the palette opens where it fits, insid
     }
   })
 })
+
+test("stop() closes the palette and its veil, so the tool starts again with neither in the way", async () => {
+  await styling(async ({ page, read }) => {
+    await inFrame(page).getByLabel("Background color picker", { exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await palette(page, "Background color").waitFor()
+    await read(() => (window.tool.stop(), window.tool.start()))
+    const open = await shadow(
+      read,
+      (root) => [...root.querySelectorAll(".mv-palette, .mv-veil")].filter((node) => !node.hidden).length,
+    )
+    assert.equal(open, 0, "no palette or veil is open")
+  })
+})
+
+test("stop() drops a color that was only previewed with the keys instead of committing it", async () => {
+  await styling(async ({ page, read, changes }) => {
+    await inFrame(page).getByLabel("Background color picker", { exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await palette(page, "Background color").waitFor()
+    await page.keyboard.press("ArrowRight")
+    assert.equal(await styleAttr(read, "#p1"), "background-color: rgb(204, 204, 204);")
+    await read(() => window.tool.stop())
+    assert.equal(await styleAttr(read, "#p1"), null, "the preview is gone")
+    await read(() => window.tool.start())
+    assert.deepEqual(await changes(), [])
+  })
+})

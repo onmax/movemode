@@ -3829,6 +3829,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function stop() {
     if (!active) return
+    // Words and a field's scrub stay as one step. A color only previewed, or a handle mid-drag, goes back.
+    closePalette()
+    endCanvas(false)
     finishEdits(true)
     endDrag(false)
     active = false
