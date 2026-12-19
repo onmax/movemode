@@ -114,4 +114,4 @@ move-mode {
 | `--guide`   | Alignment guides, pink by default   |
 | `--sf`      | Edge around the drop line           |
 
-The card is a dark card on light and dark pages. Its `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.
+The card, the small tab under it and the dock are the same white box on light and dark pages. Their `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.

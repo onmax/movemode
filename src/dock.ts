@@ -9,13 +9,13 @@ export type DockOptions = {
 
 // The pill has the card's look and its --mv-pill-* properties. The history group hangs off the pill on the page's side.
 const CSS = `
-:host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;color-scheme:light dark;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;--ease:var(--mv-ease,cubic-bezier(.23,1,.32,1))}
+:host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;color-scheme:light;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;--ease:var(--mv-ease,cubic-bezier(.23,1,.32,1))}
 *{box-sizing:border-box}
 button{all:unset;box-sizing:border-box;cursor:pointer}
 svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .dock{position:fixed;left:50%;bottom:calc(64px + var(--lift,0px));translate:-50% 0;width:max-content}
 :host([data-at=top]) .dock{top:12px;bottom:auto}
-.pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));-webkit-backdrop-filter:var(--mv-pill-blur,blur(8px));color:var(--mv-pill-ink,#d4d4d4);font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
+.pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--mv-pill-ring,rgb(0 0 0/12%));border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,#fff);box-shadow:var(--mv-pill-shadow,0 1px 2px rgb(0 0 0/6%),0 6px 16px rgb(0 0 0/8%));backdrop-filter:var(--mv-pill-blur,blur(8px));-webkit-backdrop-filter:var(--mv-pill-blur,blur(8px));color:var(--mv-pill-ink,#525252);font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
 .history{position:absolute;left:50%;bottom:calc(100% + 6px);translate:-50% 0;transition:opacity 150ms var(--ease),transform 150ms var(--ease),visibility 150ms}
 :host([data-at=top]) .history{top:calc(100% + 6px);bottom:auto}
 .history[inert]{opacity:0;visibility:hidden;transform:translateY(4px)}
@@ -24,21 +24,20 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 .pill button[aria-label]{padding:0}
 .pill button:disabled{opacity:.5;cursor:default}
 .pill button:not(:disabled):active{scale:.96}
-.pill button[aria-pressed=true]{background:var(--mv-pill-on,#fafafa);color:var(--mv-pill-on-ink,#0a0a0a)}
-.pill button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}
-.pill button[aria-pressed=true]:focus-visible{outline-color:rgb(0 0 0/45%)}
-.confirm{position:fixed;left:50%;top:0;margin:0;translate:-50% 0;width:min(300px,100vw - 16px);padding:14px;border:0;color-scheme:dark;color:var(--mv-float-ink,#e5e5e5);background:var(--mv-float-bg,#171717)}
+.pill button[aria-pressed=true]{background:var(--mv-pill-on,rgb(0 0 0/8%));color:var(--mv-pill-on-ink,#0a0a0a)}
+.pill button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(0 0 0/45%));outline-offset:-1px}
+.confirm{position:fixed;left:50%;top:0;margin:0;translate:-50% 0;width:min(300px,100vw - 16px);padding:14px;border:1px solid var(--mv-pill-ring,rgb(0 0 0/12%));border-radius:var(--mv-pill-radius,12px);color-scheme:light;color:var(--mv-float-ink,#404040);background:var(--mv-float-bg,#fff);box-shadow:var(--mv-pill-shadow,0 1px 2px rgb(0 0 0/6%),0 6px 16px rgb(0 0 0/8%))}
 .confirm::backdrop{background:transparent}
-.confirm h2{margin:0 0 4px;font-size:13px;line-height:20px;color:#fafafa;font-weight:600}
-.confirm p{margin:0 0 12px;color:#a3a3a3}
+.confirm h2{margin:0 0 4px;font-size:13px;line-height:20px;color:#0a0a0a;font-weight:600}
+.confirm p{margin:0 0 12px;color:#737373}
 .confirm div{display:flex;justify-content:flex-end;gap:6px}
-.confirm button{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border-radius:8px;box-shadow:inset 0 0 0 1px rgb(255 255 255/12%);transition:background-color 150ms var(--ease),color 150ms var(--ease)}
+.confirm button{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border-radius:8px;box-shadow:inset 0 0 0 1px rgb(0 0 0/12%);transition:background-color 150ms var(--ease),color 150ms var(--ease)}
 .confirm button:not(:disabled):active{scale:.96}
-.confirm button[data-do=confirm]{background:#fafafa;color:#0a0a0a;box-shadow:none}
-.confirm button:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:2px}
-.confirm button[data-do=confirm]:focus-visible{outline-color:#fafafa}
+.confirm button[data-do=confirm]{background:#171717;color:#fafafa;box-shadow:none}
+.confirm button:focus-visible{outline:1px solid rgb(0 0 0/45%);outline-offset:2px}
+.confirm button[data-do=confirm]:focus-visible{outline-color:#171717}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true]):hover,.confirm button:not([data-do=confirm]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--mv-pill-ink-hover,#fafafa)}}
+@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true]):hover,.confirm button:not([data-do=confirm]):hover{background:var(--mv-pill-hover,rgb(0 0 0/6%));color:var(--mv-pill-ink-hover,#0a0a0a)}}
 @media(prefers-reduced-motion:reduce){.pill button,.confirm button,.history{transition:none}}
 `
 const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`

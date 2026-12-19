@@ -82,7 +82,7 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
   // Only a pressed toggle is drawn filled.
   const filled = await page.evaluate(() =>
     [...document.querySelector("move-mode-dock").shadowRoot.querySelectorAll(".pill button")]
-      .filter((el) => getComputedStyle(el).backgroundColor === "rgb(250, 250, 250)")
+      .filter((el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)")
       .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed")}`),
   )
   assert.deepEqual(filled, ["design:true"])
@@ -101,6 +101,21 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
+  // Design, the history group, the selection's card and its white tab are one box: same fill, ring, radius and ink.
+  const looks = (selector) =>
+    [
+      ...(document.querySelector("move-mode-dock") ?? document.querySelector("move-mode")).shadowRoot.querySelectorAll(
+        selector,
+      ),
+    ].map((el) => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, style.borderColor, style.borderWidth, style.color]
+    })
+  const dockBoxes = await page.evaluate(looks, ".pill")
+  const toolBoxes = await site.evaluate(looks, ".mv-card, .mv-nav")
+  assert.equal(dockBoxes.length, 2)
+  for (const look of [...dockBoxes, ...toolBoxes]) assert.deepEqual(look, dockBoxes[0])
+  assert.equal(dockBoxes[0][0], "rgb(255, 255, 255)")
   // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts
   // below it and below the history group under it.
   const pillBox = await demo.locator(".mode").boundingBox()
