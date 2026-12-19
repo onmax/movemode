@@ -1716,14 +1716,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (!bar.hidden) styleButton.focus()
   }
   /** Where a row `w` × `h` goes so that it doesn't cover the element at `r`: above its left edge, else below, else beside. */
+  // The move tab: its visible height, and how far its edge tucks beneath the card.
+  const TAB = 22,
+    TUCK = 9
   function rowSpot(r: DOMRect, w: number, h: number): [number, number] {
     const keep = (x: number, y: number): [number, number] => [
       Math.max(8, Math.min(innerWidth - w - 8, x)),
       Math.max(8, Math.min(innerHeight - h - 8, y)),
     ]
+    // Above or below, the move tab hangs between the row and the selection, so the row keeps room for it.
+    const gap = 4 + TAB
     const order = [
-      keep(r.left, r.top - 8 - h),
-      keep(r.left, r.bottom + 8),
+      keep(r.left, r.top - gap - h),
+      keep(r.left, r.bottom + gap),
       keep(r.right + 8, r.top),
       keep(r.left - 8 - w, r.top),
     ]
@@ -1982,9 +1987,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   // Where the open panel goes: up or down from its row, or beside the selection. Chosen when it opens, kept while it fits whole.
   let openDir: { mode: string; above: boolean; el: Element | null } | null = null
-  // The tab under the card: its visible height, and how far its edge tucks beneath the card.
-  const TAB = 22,
-    TUCK = 9
   function placeCard(r: DOMRect, size: [number, number] | null) {
     if (card.hidden) return
     // Closed, the card is placed for the open panel, so that opening Style grows it in place and moves nothing.
@@ -2076,21 +2078,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       cw = full ? closedW : w,
       ch = full ? closedH : tall
     card.style.cssText = `left:${cx}px;top:${cy}px;max-height:${!full && tall < h ? tall : room}px`
-    // The moves hang as a tab from the card's bottom edge, on its left side or its right side when it is flipped, tucked
-    // TUCK px under the card. With no room below, or when it would cover the selection, it hangs from the top edge.
-    const ax = Math.max(0, Math.min(innerWidth - navW, left ? cx + cw - navW : cx))
+    // The moves hang as a tab, centred on the row's buttons, from the row's outer edge: opposite where the panel opens,
+    // which is the side facing the selection. Only when that side is off screen does it flip.
+    const firstNow = bar.firstElementChild?.getBoundingClientRect(),
+      lastNow = bar.lastElementChild?.getBoundingClientRect()
+    const mid = !bar.hidden && firstNow && lastNow ? (firstNow.left + lastNow.right) / 2 : cx + cw / 2
+    const ax = Math.max(0, Math.min(innerWidth - navW, mid - navW / 2))
     const below: [number, number] = [ax, cy + ch - TUCK],
       above: [number, number] = [ax, cy - TAB]
     const inView = ([, sy]: [number, number]) => sy >= 0 && sy + navH <= innerHeight
-    const clear = ([sx, sy]: [number, number], top: boolean) => {
-      const y0 = top ? sy : sy + TUCK,
-        y1 = top ? sy + navH - TUCK : sy + navH
-      return !(y0 < r.bottom && y1 > r.top && sx < r.right && sx + navW > r.left)
-    }
-    const hangTop =
-      !(inView(below) && clear(below, false)) &&
-      ((inView(above) && clear(above, true)) || !inView(below)) &&
-      inView(above)
+    const rowOnTop = open ? !up : cy + ch / 2 > (r.top + r.bottom) / 2
+    const hangTop = rowOnTop ? inView(above) || !inView(below) : !inView(below) && inView(above)
     const [nx, ny] = hangTop ? above : below
     nav.toggleAttribute("data-top", hangTop)
     nav.style.cssText = `left:${nx}px;top:${ny}px`

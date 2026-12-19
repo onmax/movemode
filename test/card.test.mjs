@@ -13,6 +13,10 @@ const boxes = (read, selector = "#p1") =>
     return {
       card: box(root.querySelector(".mv-card")),
       bar: box(root.querySelector(".mv-bar")),
+      row: {
+        left: root.querySelector(".mv-bar").firstElementChild.getBoundingClientRect().left,
+        right: root.querySelector(".mv-bar").lastElementChild.getBoundingClientRect().right,
+      },
       nav: box(root.querySelector(".mv-nav")),
       el: box(document.querySelector(s)),
       up: root.querySelector(".mv-card").hasAttribute("data-up"),
@@ -23,25 +27,30 @@ const open = async (page) => {
   await page.frames()[1].locator(".mv-bar [data-do=style]").click()
 }
 
-test("the three moves hang as a tab tucked under the card, left-aligned, closed and open", async () => {
+test("the three moves hang as a tab centred on the row, on the side opposite the open panel", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(40, 15)
     await read(() => window.tool.select(document.querySelector("#p1")))
     const closed = await boxes(read)
     await open(page)
-    for (const shown of [closed, await boxes(read)]) {
-      const tuck = shown.card.bottom - shown.nav.top,
-        visible = shown.nav.bottom - shown.card.bottom
+    const opened = await boxes(read)
+    for (const shown of [closed, opened]) {
+      // The panel grows away from the row's edge the tab hangs from; the card is placed for it while closed too.
+      const top = !opened.up
+      const tuck = top ? shown.nav.bottom - shown.card.top : shown.card.bottom - shown.nav.top,
+        visible = top ? shown.card.top - shown.nav.top : shown.nav.bottom - shown.card.bottom
       assert.ok(tuck >= 6 && tuck <= 12, JSON.stringify(shown))
       assert.ok(visible >= 19 && visible <= 24, JSON.stringify(shown))
-      assert.ok(shown.nav.left >= shown.card.left - 1 && shown.nav.right <= shown.card.right + 1, JSON.stringify(shown))
+      const mid = (shown.nav.left + shown.nav.right) / 2
+      assert.ok(Math.abs(mid - (shown.row.left + shown.row.right) / 2) <= 1.5, JSON.stringify(shown))
+      assert.ok(shown.nav.bottom <= shown.el.top || shown.nav.top >= shown.el.bottom, "the tab leaves the box clear")
       const hit = await read(
         ({ x, y }) => {
           const root = document.querySelector("my-review").shadowRoot
           const top = root.elementFromPoint(x, y)
           return top?.closest(".mv-card") ? "card" : top?.closest(".mv-nav") ? "nav" : "other"
         },
-        { x: shown.nav.left + 12, y: shown.card.bottom - 3 },
+        { x: mid, y: top ? shown.card.top + 3 : shown.card.bottom - 3 },
       )
       assert.equal(hit, "card", "the card paints above the tab")
     }
@@ -93,7 +102,10 @@ test("opening the style panel leaves the row where it was, and it grows upward f
       Math.abs(after.bar.top - before.bar.top) <= 1 && Math.abs(after.bar.left - before.bar.left) <= 1,
       "row stays",
     )
-    assert.ok(Math.abs(after.nav.left - after.card.left) <= 2, "moves above the card")
+    assert.ok(
+      after.nav.top >= after.card.bottom - 12 && after.nav.bottom <= after.el.top,
+      "the tab hangs between row and box",
+    )
     assert.ok(after.card.bottom <= after.el.top, "the panel does not cover the box")
   })
 })
@@ -114,7 +126,7 @@ test("near the top of the viewport the row is below the box and the panel opens 
   })
 })
 
-test("the closed row keeps within 10px of the box while the page scrolls", async () => {
+test("the closed row stays beside the box, with room for the tab, while the page scrolls", async () => {
   await withFrame(async ({ read }) => {
     await read(() => {
       const p = document.querySelector("#p1")
@@ -126,7 +138,7 @@ test("the closed row keeps within 10px of the box while the page scrolls", async
         window.scrollTo(0, to)
         await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
       }, y)
-      const { bar, el } = await boxes(read)
+      const { bar, el, nav } = await boxes(read)
       // Placed for the open panel: above or below the box, or beside it when the whole panel only fits there.
       const beside = bar.left >= el.right || bar.right <= el.left
       const gap = beside
@@ -134,7 +146,8 @@ test("the closed row keeps within 10px of the box while the page scrolls", async
         : bar.bottom <= el.top
           ? el.top - bar.bottom
           : bar.top - el.bottom
-      assert.ok(gap >= 0 && gap <= 10, `scrolled ${y}: ${JSON.stringify({ bar, el })}`)
+      assert.ok(gap >= 0 && gap <= (beside ? 10 : 36), `scrolled ${y}: ${JSON.stringify({ bar, el })}`)
+      assert.ok(nav.bottom <= el.top || nav.top >= el.bottom || beside, `scrolled ${y}: the tab covers the box`)
     }
   }, TALL)
 })
