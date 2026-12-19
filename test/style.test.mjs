@@ -548,3 +548,16 @@ test("in a short viewport the open card fits inside it and its panel scrolls", a
     }
   }, html)
 })
+
+test("a see-through color is recorded with its alpha rounded, and a value that is no color as it came", async () => {
+  await withFrame(async ({ read, changes }) => {
+    await read(() => {
+      const [a, b] = [document.querySelector("#a"), document.querySelector("#b")]
+      window.tool.setStyle(a, "background-color", "rgba(10, 20, 30, 0.1)")
+      window.tool.setStyle(b, "accent-color", "red")
+    })
+    const [first, second] = await changes()
+    assert.deepEqual(first.style, [{ prop: "background-color", from: "#dddddd", to: "#0a141e1a" }])
+    assert.deepEqual(second.style, [{ prop: "accent-color", from: "auto", to: "#ff0000" }])
+  })
+})

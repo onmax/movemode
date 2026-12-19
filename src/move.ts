@@ -1450,17 +1450,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let ink: OffscreenCanvasRenderingContext2D | null = null
   // Any CSS color as #rrggbb, or #rrggbbaa when it is see-through.
   const hex = (color: string) => {
-    // Most computed colors are opaque rgb(), which needs no drawing; a canvas reads every other one the same way.
-    if (color === "rgba(0, 0, 0, 0)") return "#00000000"
-    const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
-    if (rgb)
-      return `#${rgb
-        .slice(1)
-        .map((n) => (+n).toString(16).padStart(2, "0"))
+    // Computed colors are rgb() or rgba(), read as they are; a canvas reads every other one.
+    const rgb = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(color)
+    if (rgb) {
+      const alpha = rgb[4] === undefined ? 255 : Math.round(Math.min(1, +rgb[4]) * 255)
+      return `#${[...rgb.slice(1, 4).map(Number), ...(alpha < 255 ? [alpha] : [])]
+        .map((n) => n.toString(16).padStart(2, "0"))
         .join("")}`
+    }
     ink ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!
-    ink.clearRect(0, 0, 1, 1)
+    // A value the canvas refuses leaves the sentinel in place, and is given back as it came.
+    ink.fillStyle = "#010203"
     ink.fillStyle = color
+    if (ink.fillStyle === "#010203" && color.replace(/\s/g, "").toLowerCase() !== "#010203") return color
+    ink.clearRect(0, 0, 1, 1)
     ink.fillRect(0, 0, 1, 1)
     const [r = 0, g = 0, b = 0, a = 0] = ink.getImageData(0, 0, 1, 1).data
     return `#${(a < 255 ? [r, g, b, a] : [r, g, b]).map((n) => n.toString(16).padStart(2, "0")).join("")}`
