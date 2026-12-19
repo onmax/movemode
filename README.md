@@ -36,24 +36,59 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`changes()` returns one entry per edited element against the published page. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select`, and `unmount`. Pass `dock: true` for a Design toggle (D) with Undo, Redo and Reset beside it.
+`changes()` returns one entry per edited element against the published page. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select`, `setStyle`, `styleOf`, `useEngine`, and `unmount`.
+
+## Design mode
+
+With `dock`, the page gets a small dock with a **Design** toggle (key `D`). The tool starts off and the toggle starts and stops it. While Design is on, **Undo**, **Redo** and **Reset** appear next to the toggle, on the page side. Reset asks first.
+
+```ts
+const tool = mountMove({ dock: true }) // at the bottom; or { at: "top", document: parent.document }
+```
+
+Escape with nothing selected turns Design off. `start()` and `stop()` keep the toggle in sync.
+
+## The card
+
+A selected element gets a dark card beside it with **Text**, **Style**, **Duplicate** and **Delete**, and a small white tab under it with parent, child, earlier and later. Child goes back to the element you climbed from, or else the first child. The **Style** button opens a panel for display, spacing, size, type, color, border and opacity. Pass `panel: false` to leave it out and call `setStyle(element, prop, value)` and `styleOf(element)` yourself. The selection also has resize handles and padding and margin zones to drag, as in Figma; Alt edits one side.
+
+Editing text shows bold, italic, underline, strikethrough and link buttons: Ctrl or ⌘ + B, I, U and K, and Ctrl or ⌘ + Shift + X. Enter keeps the text, Escape cancels, and Shift + Enter adds a line break.
+
+## Rust engine
+
+Snapping and the box selection can run in WebAssembly built from Rust, with the same results as the JavaScript default:
+
+```ts
+import { createEngine, ENGINE_WASM } from "movemode/engine"
+
+const tool = mountMove({ engine: await createEngine(ENGINE_WASM) })
+tool.useEngine(null) // back to JavaScript
+```
 
 On a server, validate browser changes with `MoveChangeSchema` from `movemode/change`, without a DOM.
 
 ## Gestures
 
-| Gesture               | Result                                                  |
-| --------------------- | ------------------------------------------------------- |
-| Drag onto a line      | Reorder or move into another container                  |
-| Drag to open space    | Place freely and snap to nearby edges and centers       |
-| Shift + drag          | Lock to one axis, snap at 12px instead of 6px           |
-| Alt + drag            | Place freely, even over a sibling                       |
-| Ctrl or ⌘ + drag      | Drop inside the element under the pointer               |
-| Arrow keys            | Move one place. With Alt, nudge 1px, or 10px with Shift |
-| Double-click or Enter | Edit text                                               |
-| Backspace             | Delete                                                  |
-| Shift + Enter         | Select parent                                           |
-| Ctrl or ⌘ + Z         | Undo. Add Shift to redo                                 |
+| Gesture                      | Result                                                  |
+| ---------------------------- | ------------------------------------------------------- |
+| Drag onto a line             | Reorder or move into another container                  |
+| Drag to open space           | Place freely and snap to nearby edges and centers       |
+| Shift + drag                 | Lock to one axis, snap at 12px instead of 6px           |
+| Alt + drag                   | Place freely, even over a sibling                       |
+| Ctrl or ⌘ + drag             | Drop inside the element under the pointer               |
+| Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift |
+| Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                       |
+| Tab or Shift + Tab           | Select the next or previous sibling                     |
+| Enter                        | Edit text; on an element without text, select child     |
+| Double-click                 | Edit text where there is text, else select parent       |
+| Shift + Enter                | Select parent                                           |
+| Ctrl or ⌘ + D                | Duplicate                                               |
+| D                            | Turn Design on or off, with the dock                    |
+| S                            | Open or close the style panel                           |
+| Backspace or Delete          | Delete                                                  |
+| Ctrl or ⌘ + Z                | Undo. Add Shift to redo                                 |
+
+See [Gestures](https://movemode.onmax.me/guide/gestures) for the rest.
 
 ## Sandboxed frames
 

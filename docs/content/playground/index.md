@@ -12,6 +12,6 @@ examples:
     open: index.html
 ---
 
-Drag elements to reorder or place them, hold Shift for a straight line, or drag from blank space and Shift-click to move a group together. Open **Changes** in the bottom bar to see what an agent gets.
+Drag elements to reorder or place them, hold Shift for a straight line, or drag from blank space and Shift-click to move a group together. Press `S` to style the selection and `Ctrl/⌘+D` to duplicate it. Open **Changes** in the bottom bar to see what an agent gets.
 
 Edit `index.html` to try your own markup. The preview runs in a sandboxed frame, as described in [Sandboxed frames](/guide/frames).

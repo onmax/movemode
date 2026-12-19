@@ -12,6 +12,7 @@ Import the browser tool from `movemode` (zero runtime dependencies) and the DOM-
 ```ts
 import { createMoveTool, createTargets, mountMove, MOVE_CSS } from "movemode"
 import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal } from "movemode/change"
+import { createEngine, createJsEngine, ENGINE_WASM } from "movemode/engine"
 ```
 
 ## Functions
@@ -22,7 +23,7 @@ import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal } from "movemod
 function mountMove(options?: MountOptions): MoveTool & { unmount: () => void }
 ```
 
-Appends `<move-mode>` with a shadow root and default colors to `document.documentElement`. Off until `start()`; `unmount()` stops the tool and removes the host element. With `dock`, it also appends `<move-mode-dock>`, whose Design toggle calls `start()` and `stop()`; see [Installation](/guide/installation#add-the-dock).
+Appends `<move-mode>` with a shadow root and default colors to `document.documentElement`. Off until `start()`; `unmount()` stops the tool and removes the host element. With `dock`, it also adds the Design dock, and the toggle starts and stops the tool. See [Add the dock](/guide/installation#add-the-dock).
 
 ### createMoveTool(env)
 
@@ -39,6 +40,14 @@ function createTargets(): Targets
 ```
 
 Names elements in the current document: `pathOf(element)` returns a selector, `labelOf(element)` returns a label like `a "Start free"`, and `findTarget({ selector, label })` resolves the element in a later page version or returns `null` if it no longer uniquely matches. Self-contained like `createMoveTool`.
+
+### createEngine(base64)
+
+```ts
+function createEngine(base64: string): Promise<MoveEngine>
+```
+
+Loads the Rust engine from `movemode/engine`: pass `ENGINE_WASM`. It computes snapping and the selection box in WebAssembly with the same results as `createJsEngine()`. See [Rust engine](/guide/installation#rust-engine).
 
 ### formatMoveChange(change)
 
@@ -61,6 +70,7 @@ Returns an ordinal string such as `"2nd"` for `ordinal(2)`. Exported from `movem
 | Name               | Entry             | Value                                                        |
 | ------------------ | ----------------- | ------------------------------------------------------------ |
 | `MOVE_CSS`         | `movemode`        | Stylesheet string for a `<style>` in the shadow root         |
+| `ENGINE_WASM`      | `movemode/engine` | The compiled engine as base64, for `createEngine`            |
 | `MOVE_GUIDE`       | `movemode/change` | One-paragraph instructions telling an agent how to read text |
 | `MoveChangeSchema` | `movemode/change` | `valibot` schema for `MoveChange`; rejects empty changes     |
 
@@ -79,19 +89,25 @@ type MoveTool = {
   select: (element: Element | null) => void
   changes: () => MoveEntry[]
   published: <T>(read: () => Promise<T>) => Promise<T>
+  useEngine: (engine: MoveEngine | null) => void
+  setStyle: (element: Element, prop: string, value: string) => void
+  styleOf: (element: Element) => Record<string, string>
 }
 ```
 
-| Method             | Behavior                                                    |
-| ------------------ | ----------------------------------------------------------- |
-| `start()`          | Enables selection and blocks page links and buttons         |
-| `stop()`           | Disables the tool and keeps edits on the page               |
-| `undo()`, `redo()` | Step back or forward; a group drag is one undo step         |
-| `reset()`          | Reverts all changes                                         |
-| `revert(element)`  | Reverts one element while keeping other changes             |
-| `select(element)`  | Selects an element, or clears selection with `null`         |
-| `changes()`        | One `{ change, element }` entry per changed element         |
-| `published(read)`  | Shows the published page while `read` runs, for screenshots |
+| Method                           | Behavior                                                                                                                                |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `start()`                        | Enables selection and blocks page links and buttons                                                                                     |
+| `stop()`                         | Disables the tool and keeps edits on the page                                                                                           |
+| `undo()`, `redo()`               | Step back or forward; a group drag is one undo step                                                                                     |
+| `reset()`                        | Reverts all changes                                                                                                                     |
+| `revert(element)`                | Reverts one element while keeping other changes                                                                                         |
+| `select(element)`                | Selects an element, or clears selection with `null`                                                                                     |
+| `changes()`                      | One `{ change, element }` entry per changed element                                                                                     |
+| `published(read)`                | Shows the published page while `read` runs, for screenshots                                                                             |
+| `useEngine(engine)`              | Runs snapping and the selection box through `engine`, or in JavaScript with `null`                                                      |
+| `setStyle(element, prop, value)` | Sets one inline CSS property as one undo step; ignores an invalid value or a name that is not lowercase letters and dashes (40 at most) |
+| `styleOf(element)`               | The computed values of the properties the style panel edits                                                                             |
 
 ## Types
 
@@ -99,10 +115,13 @@ type MoveTool = {
 type MountOptions = MoveEvents & {
   /** Return true for your own interface on the page, so that it can't be selected. */
   ignore?: (element: Element) => boolean
-  engine?: MoveEngine // such as `await createEngine(ENGINE_WASM)` from `movemode/engine`
-  snap?: number // 6 by default, 0 is off
-  panel?: boolean // false leaves out the style panel
-  /** The Design toggle (D), with Undo, Redo and Reset on the page's side of it while the tool is on. */
+  /** Run snapping and the selection box through this engine. */
+  engine?: MoveEngine
+  /** px an edge or center must come within to be pulled onto another; 6 by default, 0 is off. */
+  snap?: number
+  /** false leaves out the style panel and its bar button. */
+  panel?: boolean
+  /** A Design toggle (D) with Undo, Redo and Reset on the page's side of it while it is on. The tool then starts off. */
   dock?: boolean | { at?: "top" | "bottom"; document?: Document } // at: "bottom" by default
 }
 
@@ -121,6 +140,8 @@ type MoveEnv = MoveEvents & {
   pathOf: (element: Element) => string
   labelOf: (element: Element) => string
   isPage: (element: Element) => boolean
+  engine?: MoveEngine // the Rust engine from movemode/engine; JavaScript by default
+  panel?: boolean // false leaves out the style panel and its button
   snap?: number // px an edge or center must come within to be pulled onto another; 6 by default, 0 is off
 }
 
@@ -141,6 +162,9 @@ type MoveChange = {
     over?: MoveRef
   }
   text?: { from: string; to: string }
+  format?: { from: string; to: string }
+  style?: { prop: string; from: string; to: string }[]
+  cloned?: { to?: MovePlace; within?: MoveRef }
   removed?: true
   box: { before: Box; after?: Box }
   viewport: { w: number; h: number }
@@ -159,6 +183,9 @@ type Box = { x: number; y: number; w: number; h: number }
 | `shift`         | Pixel offset from the element's normal spot, with up to two alignments                      |
 | `shift.aligned` | `edge` of the element lines up with `toEdge` of `to`; `holder` marks its containing element |
 | `shift.over`    | Element covered when moved outside its container                                            |
+| `format`        | Text before and after as inline Markdown                                                    |
+| `style`         | Up to 24 CSS properties, each with `from` and `to`                                          |
+| `cloned`        | `to` is where the copy landed; `within` names the copy that holds this element              |
 | `box`           | Integer page pixels; no `after` box when removed                                            |
 
 `MoveChange`, `MoveRef`, `MovePlace`, and `MoveEdge` are exported from both entries. `Box` is not exported.
