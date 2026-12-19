@@ -51,7 +51,7 @@ const tool = mountMove({ dock: true })
 | `at`         | `"top"` or `"bottom"` of the page                                                                                |
 | `document`   | The document the dock goes in and listens for keys on, such as `parent.document` for a page that runs in a frame |
 
-The dock shows a **Design** toggle (key `D`). With a dock the tool starts off and the toggle starts and stops it; `start()` and `stop()` keep the toggle in sync, and Escape with nothing selected turns it off. While Design is on, **Undo**, **Redo** and **Reset** appear right next to the toggle, on the page side: below it when the dock is at the top, above it when it is at the bottom. Reset asks before it puts everything back. `at: "top"` puts the dock 12px below the top of the window, with the history buttons under it. In another document, ⌘Z and Ctrl Y work there too. `onChange` and `onLeave` still reach you, and the dock reads the same `--mv-pill-*` properties as the element toolbar, set on `move-mode-dock`.
+The dock shows a **Design** toggle (key `D`). With a dock the tool starts off and the toggle starts and stops it; `start()` and `stop()` keep the toggle in sync, and Escape with nothing selected turns it off. While Design is on, **Undo**, **Redo** and **Reset** come out from under the toggle in a small white tab, on the page side: below it when the dock is at the top, above it when it is at the bottom. Reset asks before it puts everything back. `at: "top"` puts the dock 12px below the top of the window, with the history buttons under it. In another document, ⌘Z and Ctrl Y work there too. `onChange` and `onLeave` still reach you, and the dock reads the same `--mv-pill-*` properties as the element toolbar, and its tab the `--mv-nav-*` properties of the element's tab, set on `move-mode-dock`.
 
 ## Rust engine
 
@@ -114,4 +114,4 @@ move-mode {
 | `--guide`   | Alignment guides, pink by default   |
 | `--sf`      | Edge around the drop line           |
 
-The card, the small tab under it and the dock are the same white box on light and dark pages. Their `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.
+The card is a dark card on light and dark pages. Its `--mv-pill-bg`, `--mv-pill-ink`, `--mv-pill-ring`, `--mv-pill-shadow`, `--mv-pill-radius`, `--mv-pill-hover`, `--mv-pill-on`, `--mv-pill-on-ink` and `--mv-pill-focus` properties are optional. The small white tab under it, and the dock's history tab, read `--mv-nav-bg`, `--mv-nav-ink` and `--mv-nav-ring`. `--mv-scheme` sets `light` or `dark` for the tool's light-dark surfaces and follows the reader's setting by default.

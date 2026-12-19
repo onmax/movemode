@@ -103,14 +103,22 @@ for (const at of ["bottom", "top"]) {
     await design.click()
     const pill = await dock.locator(".mode").boundingBox()
     const group = await history.boundingBox()
+    // The group is a smaller tab that comes out from under the pill: its edge on the pill's side hides 8px under it.
     if (at === "bottom") {
       assert.ok(Math.abs(600 - (pill.y + pill.height) - 64) <= 1, JSON.stringify(pill))
-      assert.ok(group.y + group.height <= pill.y, JSON.stringify({ pill, group }))
+      assert.ok(Math.abs(group.y + group.height - (pill.y + 8)) <= 1, JSON.stringify({ pill, group }))
     } else {
       assert.ok(Math.abs(pill.y - 12) <= 1, JSON.stringify(pill))
-      assert.ok(group.y >= pill.y + pill.height, JSON.stringify({ pill, group }))
+      assert.ok(Math.abs(group.y - (pill.y + pill.height - 8)) <= 1, JSON.stringify({ pill, group }))
     }
     assert.ok(Math.abs(group.x + group.width / 2 - (pill.x + pill.width / 2)) <= 1)
+    assert.ok(group.width < pill.width && group.height < pill.height, JSON.stringify({ pill, group }))
+    const onTop = await page.evaluate(
+      ([x, y]) =>
+        document.querySelector("move-mode-dock").shadowRoot.elementFromPoint(x, y)?.closest(".pill")?.className,
+      [pill.x + pill.width / 2, at === "bottom" ? pill.y + 4 : pill.y + pill.height - 4],
+    )
+    assert.equal(onTop, "pill mode")
     // A click on the pill reaches the dock, not the tool under it.
     await page.mouse.click(pill.x + pill.width / 2, pill.y + pill.height / 2)
     assert.equal(await design.getAttribute("aria-pressed"), "false")

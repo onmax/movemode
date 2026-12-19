@@ -114,7 +114,7 @@ test("hovering the page names what a click will take", async () => {
   })
 })
 
-test("the card is the white tab's box, with 28px buttons and a quiet focus ring", async () => {
+test("the card is a dark pill with 28px buttons and a quiet focus ring", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(A.x, A.y)
     await drawn(read)
@@ -122,14 +122,12 @@ test("the card is the white tab's box, with 28px buttons and a quiet focus ring"
     const look = await read(() => {
       const root = document.querySelector("my-review").shadowRoot
       const bar = getComputedStyle(root.querySelector(".mv-card"))
-      const tab = getComputedStyle(root.querySelector(".mv-nav"))
       const parent = root.querySelector("[data-do=parent]")
       parent.focus()
       const ring = getComputedStyle(parent)
       return {
         background: bar.backgroundColor,
         border: bar.border,
-        tab: [tab.backgroundColor, tab.border],
         radius: bar.borderRadius,
         heights: Array.from(root.querySelectorAll(".mv-bar button"), (el) => el.getBoundingClientRect().height),
         focused: parent.matches(":focus-visible"),
@@ -138,9 +136,8 @@ test("the card is the white tab's box, with 28px buttons and a quiet focus ring"
         title: parent.title,
       }
     })
-    assert.equal(look.background, "rgb(255, 255, 255)")
-    assert.equal(look.border, "1px solid rgba(0, 0, 0, 0.12)")
-    assert.deepEqual(look.tab, [look.background, look.border])
+    assert.equal(look.background, "rgba(17, 17, 17, 0.92)")
+    assert.equal(look.border, "1px solid rgba(255, 255, 255, 0.12)")
     assert.equal(look.radius, "12px")
     assert.ok(look.heights.length === 4 && look.heights.every((height) => height === 28), String(look.heights))
     assert.equal(look.focused, true)

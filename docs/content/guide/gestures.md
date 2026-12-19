@@ -64,7 +64,7 @@ Hold Shift to lock to the axis you moved along most, keeping the other at 0, and
 
 ## The card
 
-A selected element gets a white floating card beside it. Its buttons are **Text**, **Style**, **Duplicate** and **Delete**, each with the shortcut above. A small white tab under the card holds four more:
+A selected element gets a dark floating card beside it. Its buttons are **Text**, **Style**, **Duplicate** and **Delete**, each with the shortcut above. A small white tab under the card holds four more:
 
 | Button  | Result                                                                            |
 | ------- | --------------------------------------------------------------------------------- |
