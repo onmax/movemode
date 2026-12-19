@@ -49,6 +49,8 @@ When one element is selected, every single-element gesture works as before.
 
 A placed element snaps when an edge or center comes within 6px of a nearby element, or within 12px of its container. A pink guide shows the match.
 
+Pass `snap` to `mountMove` (or to `createMoveTool`) to change those 6px. A page for quick drafts, where nothing needs to line up to the pixel, can use `snap: 2` so only an almost exact match pulls; a design tool can keep the default or go higher, and `snap: 0` turns snapping off. The container's reach and Shift's reach stay at twice the number.
+
 The agent receives both the snapped alignment and the pixel offset, so it can write a layout rule that holds at any width.
 
 Hold Shift to lock to the axis you moved along most, keeping the other at 0, and extend every guide to 12px.

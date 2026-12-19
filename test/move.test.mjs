@@ -22,7 +22,7 @@ const P1 = { x: 160, y: 105 }
 const ABS = { x: 425, y: 210 }
 
 // The built functions as a host would carry them into a frame it can only send text to.
-const TOOL = `<script>
+const toolScript = (snap) => `<script>
 const targets = (${createTargets.toString()})();
 const host = document.createElement("my-review");
 host.attachShadow({ mode: "open" }).innerHTML = "<style>${MOVE_CSS}</style><div class='layer'></div>";
@@ -32,16 +32,17 @@ window.tool = (${createMoveTool.toString()})({
   pathOf: (element) => targets.pathOf(element),
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
+  ${snap === undefined ? "" : `snap: ${snap},`}
   onChange: () => window.onMoveChange?.(),
 });
 tool.start();
 </script>`
 
-async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
+async function withFrame(run, html = PAGE, reducedMotion = "reduce", snap) {
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion })
-    const doc = html.replace("</body>", `${TOOL}</body>`)
+    const doc = html.replace("</body>", `${toolScript(snap)}</body>`)
     await context.route("**/*", (route) =>
       route.fulfill({
         contentType: "text/html; charset=utf-8",
@@ -278,6 +279,36 @@ body{margin:0;font:14px/20px sans-serif}
       }
     }, page)
   })
+
+test("the snap distance sets how hard a placed element is pulled to an edge", async () => {
+  // Without the option the label is pulled 2px right and 1px up onto the paragraph (see the drag above).
+  const to = { x: ABS.x - 88, y: ABS.y - 64 }
+  await withFrame(
+    async ({ drag, changes }) => {
+      await drag(ABS, to)
+      const [change] = await changes()
+      assert.deepEqual([change.shift.dx, change.shift.dy], [-88, -64])
+      assert.equal(change.shift.aligned, undefined)
+    },
+    PAGE,
+    "reduce",
+    0,
+  )
+  await withFrame(
+    async ({ drag, changes }) => {
+      await drag(ABS, to)
+      const [change] = await changes()
+      assert.deepEqual([change.shift.dx, change.shift.dy], [-88, -65])
+      assert.deepEqual(
+        change.shift.aligned.map((guide) => [guide.edge, guide.toEdge]),
+        [["middle", "middle"]],
+      )
+    },
+    PAGE,
+    "reduce",
+    1,
+  )
+})
 
 test("Shift keeps a drag in a straight line and snaps from further away", async () => {
   await withFrame(async ({ page, drag, changes, ids, read }) => {
