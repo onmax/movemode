@@ -118,7 +118,7 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   assert.ok(frame.y + frame.height <= pillTop - 8, JSON.stringify({ frame, pillTop }))
 
   // The parent button selects the element that holds the heading.
-  await site.locator("move-mode .mv-bar [data-do=parent]").click()
+  await site.locator("move-mode .mv-nav [data-do=parent]").click()
   assert.match(await current(), /hero-copy/)
 
   // Double-click a word in a heading, select it and bold it.

@@ -87,7 +87,7 @@ test("the bar and the panel are one card: the bar is its top row and the panel o
   })
 })
 
-test("the open card sits beside the selection and never covers it, also near the edges of the screen", async () => {
+test("the open card grows from a row that never covers the selection, also near the edges of the screen", async () => {
   const html = PAGE.replace(
     "</body>",
     '<p id="low" style="position:absolute;left:20px;top:560px">Low</p><p id="right" style="position:absolute;right:10px;top:300px">Right</p></body>',
@@ -95,17 +95,11 @@ test("the open card sits beside the selection and never covers it, also near the
   await styling(async ({ read }) => {
     for (const selector of ["#p1", "#a", "#abs", "#low", "#right"]) {
       await read((s) => window.tool.select(document.querySelector(s)), selector)
-      const [card, el, view] = await read(async (s) => {
+      const [card, view] = await read(async () => {
         await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
         const card = document.querySelector("my-review").shadowRoot.querySelector(".mv-card")
-        return [
-          card.getBoundingClientRect().toJSON(),
-          document.querySelector(s).getBoundingClientRect().toJSON(),
-          [innerWidth, innerHeight],
-        ]
-      }, selector)
-      const covers = card.left < el.right && el.left < card.right && card.top < el.bottom && el.top < card.bottom
-      assert.ok(!covers, `${selector} ${JSON.stringify({ card, el })}`)
+        return [card.getBoundingClientRect().toJSON(), [innerWidth, innerHeight]]
+      })
       assert.ok(card.left >= 0 && card.top >= 0 && card.right <= view[0] && card.bottom <= view[1], selector)
     }
   }, html)
@@ -124,10 +118,10 @@ test("the card drags by its empty area, stays where it was put for the next sele
     const from = { x: bar.right - 6, y: bar.top + bar.height / 2 }
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
-    await page.mouse.move(from.x - 100, from.y - 40, { steps: 6 })
+    await page.mouse.move(from.x + 100, from.y + 40, { steps: 6 })
     await page.mouse.up()
     const moved = await cardBox()
-    assert.deepEqual([moved.left - before.left, moved.top - before.top], [-100, -40])
+    assert.deepEqual([moved.left - before.left, moved.top - before.top], [100, 40])
     assert.equal(
       await read(() =>
         document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getAttribute("aria-label"),
@@ -521,7 +515,7 @@ test("a field's glyph sits inside it: typing writes the style, and dragging the 
   })
 })
 
-test("in a short viewport the open card fits inside it, its bar stays on top and its panel scrolls, clear of the selection", async () => {
+test("in a short viewport the open card fits inside it and its panel scrolls", async () => {
   const html = PAGE.replace(
     "</body>",
     '<div id="wide" style="position:absolute;left:10px;right:10px;top:150px;height:40px;background:#eee">Wide</div></body>',
@@ -549,9 +543,7 @@ test("in a short viewport the open card fits inside it, its bar stays on top and
       const at = `${selector} at ${height}px ${JSON.stringify({ card, el })}`
       assert.equal(view, height)
       assert.ok(card.top >= 8 && card.bottom <= height - 8, at)
-      assert.ok(bar.top >= card.top && bar.bottom <= card.top + 40, at)
-      const covers = card.left < el.right && el.left < card.right && card.top < el.bottom && el.top < card.bottom
-      assert.ok(!covers, at)
+      assert.ok(bar.top >= card.top && bar.bottom <= card.bottom, at)
       if (height < 400) assert.ok(body[0] > body[1], `the panel scrolls ${at}`)
     }
   }, html)

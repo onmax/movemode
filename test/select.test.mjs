@@ -45,7 +45,7 @@ test("the card is named for the selection, its bar shows no name, and the parent
       "",
     )
 
-    const parent = page.frames()[1].locator(".mv-bar [data-do=parent]")
+    const parent = page.frames()[1].locator(".mv-nav [data-do=parent]")
     await parent.hover()
     const hovering = await drawn(read)
     assert.deepEqual(hovering.hover, [await boxOf(read, "#row")])
@@ -103,7 +103,10 @@ test("the card is a dark pill with 28px buttons and a quiet focus ring", async (
         background: bar.backgroundColor,
         border: bar.border,
         radius: bar.borderRadius,
-        heights: Array.from(root.querySelectorAll(".mv-bar button"), (el) => el.getBoundingClientRect().height),
+        heights: Array.from(
+          root.querySelectorAll(".mv-bar button, .mv-nav button"),
+          (el) => el.getBoundingClientRect().height,
+        ),
         focused: parent.matches(":focus-visible"),
         ring: [ring.outlineStyle, ring.outlineWidth, ring.outlineColor, ring.outlineOffset],
         keys: parent.getAttribute("aria-keyshortcuts"),
