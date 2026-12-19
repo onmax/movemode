@@ -28,7 +28,7 @@ async function open(width, height = 800, search = "") {
   await page.goto(URL + search)
   // The page and the tool run in a frame that starts below the dock, and the dock is in the page around it.
   const site = page.frames()[1]
-  const demo = page.locator("movemode-demo")
+  const demo = page.locator("move-mode-dock")
   // An element's rect in the page's coordinates, for the mouse: the frame starts below the pill.
   const box = async (selector) => {
     const r = await site.evaluate((s) => {
@@ -52,7 +52,7 @@ async function open(width, height = 800, search = "") {
   // Every part of the demo's own interface that shows now.
   const chrome = () =>
     page.evaluate(() =>
-      [...document.querySelector("movemode-demo").shadowRoot.querySelectorAll(".pill, .pop:not([hidden])")].map((el) =>
+      [...document.querySelector("move-mode-dock").shadowRoot.querySelectorAll(".pill, .pop:not([hidden])")].map((el) =>
         el.getBoundingClientRect().toJSON(),
       ),
     )
@@ -61,11 +61,11 @@ async function open(width, height = 800, search = "") {
 
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-test("the page shows the whole stack and keeps the pill, with only Move, Undo, Redo and Reset, out of the page's way", async () => {
+test("the page shows the whole stack and keeps the dock, with only Design, Undo, Redo and Reset, out of the page's way", async () => {
   const { page, site, demo, errors, box, click, current, chrome } = await open(1280)
-  // The pill holds exactly four buttons, and nothing else of the demo shows.
+  // The dock holds exactly four buttons, and nothing else of the demo shows.
   assert.deepEqual(await demo.locator(".pill button").evaluateAll((els) => els.map((el) => el.dataset.do)), [
-    "move",
+    "design",
     "undo",
     "redo",
     "reset",
@@ -74,18 +74,18 @@ test("the page shows the whole stack and keeps the pill, with only Move, Undo, R
     await demo
       .locator(".pill button")
       .evaluateAll((els) => els.map((el) => el.textContent.trim() || el.getAttribute("aria-label"))),
-    ["Move", "Undo", "Redo", "Reset"],
+    ["Design", "Undo", "Redo", "Reset"],
   )
   assert.equal(await demo.locator("#agent, #hint, .readouts").count(), 0)
   assert.equal(await demo.locator(".confirm").isVisible(), false, "the reset dialog starts closed")
 
   // Only a pressed toggle is drawn filled.
   const filled = await page.evaluate(() =>
-    [...document.querySelector("movemode-demo").shadowRoot.querySelectorAll(".pill button")]
+    [...document.querySelector("move-mode-dock").shadowRoot.querySelectorAll(".pill button")]
       .filter((el) => getComputedStyle(el).backgroundColor === "rgb(250, 250, 250)")
       .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed")}`),
   )
-  assert.deepEqual(filled, ["move:true"])
+  assert.deepEqual(filled, ["design:true"])
 
   // With the hero heading selected nothing of the demo covers the heading, the tool's selection bar or its style panel.
   await click("h1")
@@ -101,10 +101,13 @@ test("the page shows the whole stack and keeps the pill, with only Move, Undo, R
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
-  // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts below it.
-  const pillBox = await demo.locator(".pill").boundingBox()
+  // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts
+  // below it and below the history group under it.
+  const pillBox = await demo.locator(".mode").boundingBox()
+  const historyBox = await demo.locator(".history").boundingBox()
   const frame = await page.locator("iframe").boundingBox()
-  assert.ok(pillBox.y <= 16 && frame.y >= pillBox.y + pillBox.height + 8, JSON.stringify({ frame, pillBox }))
+  assert.ok(pillBox.y <= 16 && historyBox.y >= pillBox.y + pillBox.height, JSON.stringify({ historyBox, pillBox }))
+  assert.ok(frame.y >= historyBox.y + historyBox.height + 8, JSON.stringify({ frame, historyBox }))
   assert.ok(Math.abs(frame.y + frame.height - (await page.evaluate(() => innerHeight))) <= 1, JSON.stringify(frame))
 
   // The parent button selects the element that holds the heading.
@@ -183,7 +186,7 @@ test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the pag
   const reset = demo.locator(".pill [data-do=reset]")
   const dialog = demo.locator(".confirm")
   const focused = () =>
-    page.evaluate(() => document.querySelector("movemode-demo").shadowRoot.activeElement?.dataset.do)
+    page.evaluate(() => document.querySelector("move-mode-dock").shadowRoot.activeElement?.dataset.do)
   const h2 = () => site.evaluate(() => document.querySelector("#features h2").style.fontSize)
   assert.ok(await reset.isDisabled(), "nothing to reset yet")
 
@@ -196,7 +199,7 @@ test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the pag
   await reset.focus()
   assert.ok(await reset.isEnabled())
 
-  // It opens below the pill, centred on it, names itself and its note, and starts on Reset.
+  // It opens below the dock, centred on it, names itself and its note, and starts on Reset.
   await reset.click()
   await dialog.waitFor()
   assert.equal(await dialog.getAttribute("role"), "alertdialog")
@@ -204,7 +207,7 @@ test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the pag
   assert.equal(await dialog.locator("#confirm-note").textContent(), "This undoes every edit on the page.")
   assert.deepEqual(await dialog.locator("button").allTextContents(), ["Cancel", "Reset"])
   assert.equal(await focused(), "confirm")
-  const pill = await demo.locator(".pill").boundingBox()
+  const pill = await demo.locator(".history").boundingBox()
   const box = await dialog.boundingBox()
   assert.ok(box.y >= pill.y + pill.height, JSON.stringify({ box, pill }))
   assert.ok(Math.abs(box.x + box.width / 2 - (pill.x + pill.width / 2)) <= 1, JSON.stringify({ box, pill }))
@@ -232,6 +235,35 @@ test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the pag
   assert.deepEqual(errors, [])
 })
 
+test("in the page around the frame, D toggles Design without moving the page, and the history keys undo and redo", async () => {
+  const { page, site, demo, errors, click } = await open(1280)
+  const design = demo.getByRole("button", { name: "Design" })
+  const h2 = () => site.evaluate(() => document.querySelector("#features h2").style.fontSize)
+  await click("#features h2")
+  const style = site.locator("move-mode .mv-bar [data-do=style]")
+  if ((await style.getAttribute("aria-expanded")) !== "true") await style.click()
+  await site.getByLabel("Font size", { exact: true }).fill("20")
+  await page.keyboard.press("Enter")
+  assert.equal(await h2(), "20px")
+
+  // Keys pressed with the focus outside the frame are the dock's.
+  await page.evaluate(() => document.activeElement.blur())
+  await page.keyboard.press("ControlOrMeta+Z")
+  assert.equal(await h2(), "")
+  await page.keyboard.press("ControlOrMeta+Shift+Z")
+  assert.equal(await h2(), "20px")
+
+  const frame = await page.locator("iframe").boundingBox()
+  await page.keyboard.press("d")
+  assert.equal(await design.getAttribute("aria-pressed"), "false")
+  assert.ok(await demo.locator(".history").isHidden())
+  assert.deepEqual(await page.locator("iframe").boundingBox(), frame)
+  await page.keyboard.press("d")
+  assert.equal(await design.getAttribute("aria-pressed"), "true")
+  assert.deepEqual(await page.locator("iframe").boundingBox(), frame)
+  assert.deepEqual(errors, [])
+})
+
 test("?stress opens the page with 5,000 more elements, and the dock has no button for it", async () => {
   const plain = await open(1280)
   const normal = await plain.elements()
@@ -253,12 +285,13 @@ test("at 390px the pill, the reset dialog and the style sheet stay inside the vi
     assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 800, JSON.stringify(r))
     return r
   }
-  const pill = await inside(demo.locator(".pill"))
+  await inside(demo.locator(".mode"))
+  const pill = await inside(demo.locator(".history"))
   assert.ok(pill.height <= 96, JSON.stringify(pill))
   for (const button of await demo.locator(".pill button").all())
     assert.ok((await button.boundingBox()).height >= 28, await button.getAttribute("data-do"))
 
-  // The style panel is a sheet at the bottom of the page's frame, which starts below the pill.
+  // The style panel is a sheet at the bottom of the page's frame, which starts below the dock.
   await click("h1")
   await page.keyboard.press("s")
   const styles = await inside(site.locator("move-mode .mv-card"))
@@ -267,7 +300,7 @@ test("at 390px the pill, the reset dialog and the style sheet stay inside the vi
   assert.ok(styles.y >= pill.y + pill.height, JSON.stringify({ styles, pill }))
   assert.equal(await site.evaluate(() => document.documentElement.scrollWidth), 390)
 
-  // The reset dialog, with an edit to reset, sits below the pill and inside the viewport.
+  // The reset dialog, with an edit to reset, sits below the dock and inside the viewport.
   await site.getByLabel("Font size", { exact: true }).fill("20")
   await page.keyboard.press("Enter")
   await page.keyboard.press("Escape")

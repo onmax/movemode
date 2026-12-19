@@ -22,7 +22,7 @@ import { formatMoveChange, MOVE_GUIDE, MoveChangeSchema, ordinal } from "movemod
 function mountMove(options?: MountOptions): MoveTool & { unmount: () => void }
 ```
 
-Appends `<move-mode>` with a shadow root and default colors to `document.documentElement`. Off until `start()`; `unmount()` stops the tool and removes the host element.
+Appends `<move-mode>` with a shadow root and default colors to `document.documentElement`. Off until `start()`; `unmount()` stops the tool and removes the host element. With `dock`, it also appends `<move-mode-dock>`, whose Design toggle calls `start()` and `stop()`; see [Installation](/guide/installation#add-the-dock).
 
 ### createMoveTool(env)
 
@@ -99,6 +99,11 @@ type MoveTool = {
 type MountOptions = MoveEvents & {
   /** Return true for your own interface on the page, so that it can't be selected. */
   ignore?: (element: Element) => boolean
+  engine?: MoveEngine // such as `await createEngine(ENGINE_WASM)` from `movemode/engine`
+  snap?: number // 6 by default, 0 is off
+  panel?: boolean // false leaves out the style panel
+  /** The Design toggle (D), with Undo, Redo and Reset on the page's side of it while the tool is on. */
+  dock?: boolean | { at?: "top" | "bottom"; document?: Document } // at: "bottom" by default
 }
 
 type MoveEvents = {

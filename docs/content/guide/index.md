@@ -34,7 +34,7 @@ Multiple edits to the same element collapse into one change against the publishe
 ## What it does not do
 
 - It never writes to your source files. Your coding agent applies the text output.
-- It ships only the small toolbar on a selected element. Build your own toggle and change list, like the [playground](/playground).
+- It ships the toolbar on a selected element and an optional dock with Design, Undo, Redo and Reset. Build your own change list, like the [playground](/playground).
 - It does not persist edits. Reloading restores the published page.
 - It does not resize elements, edit styles, or reorder a multi-selection.
 

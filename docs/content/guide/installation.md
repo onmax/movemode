@@ -36,6 +36,19 @@ document.querySelector("#move")?.addEventListener("click", () => tool.start())
 
 While on, clicks select elements instead of firing page links and buttons. `stop()` turns it off while keeping edits on the page; `unmount()` stops it and removes `<move-mode>`.
 
+## Add the dock
+
+Pass `dock: true` for a ready-made toggle instead of your own. It floats 64px above the bottom of the window, centred, with a Design button that D also presses. While Design is on, Undo, Redo and Reset show beside it, on the page's side, and Reset asks before it puts everything back.
+
+```ts [review.ts]
+import { mountMove } from "movemode"
+
+const tool = mountMove({ dock: true })
+tool.start() // Optional: the tool starts off, and the toggle turns it on.
+```
+
+`dock: { at: "top" }` puts it 12px below the top of the window, with the history buttons under it. `document` puts it in another document, such as the parent of the frame the page runs in, and reads ⌘Z and Ctrl Y there too. `start()`, `stop()` and Escape with nothing selected keep the toggle in step; `onChange` and `onLeave` still reach you. The dock reads the same `--mv-pill-*` properties as the element toolbar, set on `move-mode-dock`.
+
 ## Track state
 
 `onChange` fires on every selection and edit. Check `state.rev` so you only call `tool.changes()` when the page changed.

@@ -36,7 +36,7 @@ const changes = tool.changes().map(({ change }) => formatMoveChange(change))
 const message = [MOVE_GUIDE, ...changes].join("\n\n")
 ```
 
-`changes()` returns one entry per edited element against the published page. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select`, and `unmount`.
+`changes()` returns one entry per edited element against the published page. The tool also has `undo`, `redo`, `revert(element)`, `reset`, `select`, and `unmount`. Pass `dock: true` for a Design toggle (D) with Undo, Redo and Reset beside it.
 
 On a server, validate browser changes with `MoveChangeSchema` from `movemode/change`, without a DOM.
 
