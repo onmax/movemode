@@ -13,7 +13,11 @@
 
 ![Dragging a button to the right edge and reviewing the before and after screenshots](./.github/assets/demo.gif)
 
-There is no release yet. `movemode` on npm is an empty placeholder, and the API can still change.
+```sh
+pnpm add movemode
+```
+
+movemode is still `0.x`, so the API can still change.
 
 ## Use
 

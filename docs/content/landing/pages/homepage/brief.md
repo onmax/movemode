@@ -6,7 +6,7 @@
 
 ## Offer
 
-Try editing the rendered page, then see the exact feedback a coding agent can apply in source. The playground is public. npm is a placeholder.
+Try editing the rendered page, then see the exact feedback a coding agent can apply in source. The playground is public, and the package is on npm.
 
 ## Goal
 

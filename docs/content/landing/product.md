@@ -9,4 +9,4 @@ Reviewers edit a rendered page in the browser and give a coding agent the change
 
 ## Offer
 
-The documentation and playground are public. The npm package is a placeholder until the first release.
+The documentation and playground are public, and the package is on npm.
