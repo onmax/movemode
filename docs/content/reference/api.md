@@ -116,6 +116,7 @@ type MoveEnv = MoveEvents & {
   pathOf: (element: Element) => string
   labelOf: (element: Element) => string
   isPage: (element: Element) => boolean
+  snap?: number // px an edge or center must come within to be pulled onto another; 6 by default, 0 is off
 }
 
 type MoveState = { rev: number; undo: boolean; redo: boolean; selected: string | null }
