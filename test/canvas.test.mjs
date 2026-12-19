@@ -36,11 +36,14 @@ const lines = async (changes) =>
       .filter((line) => line.startsWith("Style:")),
   )
 
-async function selected(run) {
+// The same box with the top and bottom padding equal and the sides different.
+const PAIRED = PAGE.replace("padding:20px", "padding:20px 40px")
+
+async function selected(run, page = PAGE) {
   await withFrame(async (frame) => {
     await frame.page.mouse.click(CENTER.x, CENTER.y)
     await run(frame)
-  }, PAGE)
+  }, page)
 }
 
 test("the selection has eight handles, and dragging the east one 40px widens it as one recorded style edit", async () => {
@@ -87,40 +90,61 @@ test("the size tag follows a resize, and Escape mid-drag puts the box back and r
   })
 })
 
-test("over the padding the zone shows in purple with its value, and dragging it sets that side", async () => {
+test("over equal padding every side lights up with one value tag, and dragging one edge sets all four", async () => {
   await selected(async ({ page, drag, read, changes }) => {
     await page.mouse.move(CENTER.x, CENTER.y)
     assert.equal(await drawn(read, "mv-space"), 0, "nothing over the content")
     await page.mouse.move(600, 400)
     assert.equal(await drawn(read, "mv-space"), 0, "nothing away from the selection")
     await page.mouse.move(PAD_TOP.x, PAD_TOP.y)
-    assert.equal(await drawn(read, "mv-padding"), 1)
+    assert.equal(await drawn(read, "mv-padding"), 4)
     assert.equal(
-      await read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-tag-padding").textContent),
-      "20",
+      await read(() => document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-tag-padding").length),
+      1,
     )
     await drag(PAD_TOP, { x: PAD_TOP.x, y: PAD_TOP.y + 10 })
-    assert.equal(await attr(read), "padding-top: 30px;")
-    assert.deepEqual(await lines(changes), [["Style: padding-top 20px → 30px"]])
-  })
-})
-
-test("Shift on a padding drag sets all four sides, recorded as padding", async () => {
-  await selected(async ({ drag, read, changes }) => {
-    await drag(PAD_TOP, { x: PAD_TOP.x, y: PAD_TOP.y + 6 }, "Shift")
-    assert.equal(await read(() => getComputedStyle(document.querySelector("#box")).padding), "26px")
-    assert.deepEqual(await lines(changes), [["Style: padding 20px → 26px"]])
+    assert.equal(await read(() => getComputedStyle(document.querySelector("#box")).padding), "30px")
+    assert.deepEqual(await lines(changes), [["Style: padding 20px → 30px"]])
     await read(() => window.tool.undo())
     assert.equal(await attr(read), null)
   })
 })
 
+test("with Alt a padding drag sets only the side under it", async () => {
+  await selected(async ({ drag, read, changes }) => {
+    await drag(PAD_TOP, { x: PAD_TOP.x, y: PAD_TOP.y + 10 }, "Alt")
+    assert.equal(await attr(read), "padding-top: 30px;")
+    assert.deepEqual(await lines(changes), [["Style: padding-top 20px → 30px"]])
+  })
+})
+
+test("padding that matches only on the opposite side lights up and drags as a pair", async () => {
+  await selected(async ({ page, drag, read }) => {
+    await page.mouse.move(PAD_TOP.x, PAD_TOP.y)
+    assert.equal(await drawn(read, "mv-padding"), 2)
+    await drag(PAD_TOP, { x: PAD_TOP.x, y: PAD_TOP.y + 10 })
+    assert.equal(await read(() => getComputedStyle(document.querySelector("#box")).padding), "30px 40px")
+  }, PAIRED)
+})
+
+test("Shift on a padding drag sets all four sides, even when they differ", async () => {
+  await selected(async ({ drag, read, changes }) => {
+    await drag(PAD_TOP, { x: PAD_TOP.x, y: PAD_TOP.y + 6 }, "Shift")
+    assert.equal(await read(() => getComputedStyle(document.querySelector("#box")).padding), "26px")
+    assert.deepEqual(await lines(changes), [
+      [
+        "Style: padding-top 20px → 26px; padding-right 40px → 26px; padding-bottom 20px → 26px; padding-left 40px → 26px",
+      ],
+    ])
+  }, PAIRED)
+})
+
 test("outside the border the margin zone shows, and dragging it outward grows the margin", async () => {
   await selected(async ({ page, drag, read, changes }) => {
     await page.mouse.move(MARGIN_TOP.x, MARGIN_TOP.y)
-    assert.equal(await drawn(read, "mv-margin"), 1)
+    assert.equal(await drawn(read, "mv-margin"), 4, "equal margins are linked")
     assert.equal(await drawn(read, "mv-padding"), 0)
-    await drag(MARGIN_TOP, { x: MARGIN_TOP.x, y: MARGIN_TOP.y - 10 })
+    await drag(MARGIN_TOP, { x: MARGIN_TOP.x, y: MARGIN_TOP.y - 10 }, "Alt")
     assert.equal(await attr(read), "margin-top: 40px;")
     assert.deepEqual(await lines(changes), [["Style: margin-top 30px → 40px"]])
   })
