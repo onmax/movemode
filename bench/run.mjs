@@ -1,5 +1,6 @@
 // A repeatable benchmark: `pnpm bench` builds, then drives the built tool on a large page in Chromium.
 // `--runs 5` sets how many fresh pages to median over, `--json file` saves the numbers, `--against file` compares.
+// `--engine wasm` gives the tool the Rust engine (the default; pass `--engine js` for plain JS), `--elements 50000` grows the page to about that.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -7,11 +8,19 @@ import { gzipSync } from "node:zlib"
 import { chromium } from "playwright"
 import { build } from "tsdown"
 import { createMoveTool, createTargets, MOVE_CSS } from "movemode"
+import { createEngine, ENGINE_WASM } from "movemode/engine"
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url))
 const { values: args } = parseArgs({
-  options: { runs: { type: "string", default: "5" }, json: { type: "string" }, against: { type: "string" } },
+  options: {
+    runs: { type: "string", default: "5" },
+    json: { type: "string" },
+    against: { type: "string" },
+    engine: { type: "string", default: "wasm" },
+    elements: { type: "string" },
+  },
 })
+if (!["js", "wasm"].includes(args.engine)) throw new Error(`--engine is js or wasm, not ${args.engine}`)
 
 const median = (values) => {
   const sorted = values.toSorted((a, b) => a - b)
@@ -21,8 +30,8 @@ const median = (values) => {
 }
 const p95 = (values) => values.toSorted((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * 0.95))]
 
-/** About 5,400 elements: 36 sections of a 4-column grid of cards with a flex row inside, a 400-row list, a table. */
-function pageHtml() {
+/** About 5,000 elements: 36 sections of a 4-column grid of cards with a flex row inside, a 400-row list, a table. */
+function pageHtml(sections = 36) {
   const card = (s, c) =>
     `<article class="card"><div class="thumb"></div><h3>Card ${s}.${c}</h3><p>Plan ${c} for team ${s}</p>` +
     `<div class="tags"><span class="tag">new</span><span class="tag">beta</span><span class="tag">pro</span></div><button type="button">Open ${c}</button></article>`
@@ -44,7 +53,7 @@ main{padding:0 24px}.sec{padding:16px 0}.sec h2{margin:0;font-size:18px;line-hei
 table{border-collapse:collapse}td{padding:4px 12px;border:1px solid #ddd}
 </style></head><body>
 <header class="nav"><b>Bench</b>${Array.from({ length: 6 }, (_, i) => `<a href="#s${i}">Link ${i}</a>`).join("")}<button type="button">Sign in</button></header>
-<main>${Array.from({ length: 36 }, (_, s) => section(s)).join("")}
+<main>${Array.from({ length: sections }, (_, s) => section(s)).join("")}
 <ul id="list">${Array.from({ length: 400 }, (_, i) => row(i)).join("")}</ul>
 <table><tbody>${Array.from({ length: 30 }, (_, i) => tr(i)).join("")}</tbody></table></main>
 </body></html>`
@@ -63,6 +72,7 @@ async function sizes() {
     "change: formatMoveChange + MOVE_GUIDE": `export { formatMoveChange, MOVE_GUIDE } from "../../dist/change.mjs"`,
     "change: MoveChangeSchema": `export { MoveChangeSchema } from "../../dist/change.mjs"`,
     "movemode/change (all)": `export * from "../../dist/change.mjs"`,
+    "engine: createEngine + ENGINE_WASM": `export { createEngine, ENGINE_WASM } from "../../dist/engine.mjs"`,
   }
   const result = {}
   for (const [index, [name, source]] of Object.entries(entries).entries()) {
@@ -89,7 +99,15 @@ async function sizes() {
   return result
 }
 
-const TOOL = `window.movemodeSource = { createMoveTool: ${createMoveTool.toString()}, createTargets: ${createTargets.toString()}, css: ${JSON.stringify(MOVE_CSS)} }`
+// Opening tags count the elements: a page with `--elements` holds as many sections as come closest.
+const tags = (html) => html.match(/<[a-z]/g).length
+const html = args.elements
+  ? pageHtml(
+      Math.max(8, Math.round((Number(args.elements) - tags(pageHtml(0))) / (tags(pageHtml(1)) - tags(pageHtml(0))))),
+    )
+  : pageHtml()
+
+const TOOL = `window.movemodeSource = { createMoveTool: ${createMoveTool.toString()}, createTargets: ${createTargets.toString()}, css: ${JSON.stringify(MOVE_CSS)}, createEngine: ${createEngine.toString()} }`
 const SCENARIOS = [
   "hover",
   "select",
@@ -100,6 +118,7 @@ const SCENARIOS = [
   "dragSeveral",
   "scrollSelected",
   "marquee",
+  "selectPanel",
 ]
 
 async function run(browser, driver) {
@@ -113,7 +132,7 @@ async function run(browser, driver) {
     route.fulfill({
       contentType: "text/html; charset=utf-8",
       headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
-      body: pageHtml(),
+      body: html,
     }),
   )
   await page.goto("https://bench.test/")
@@ -139,6 +158,10 @@ async function run(browser, driver) {
 
   const out = { elements: await page.evaluate(() => document.querySelectorAll("*").length), trace: {} }
   await page.addScriptTag({ content: TOOL })
+  if (args.engine === "wasm")
+    await page.evaluate(async (wasm) => {
+      window.movemodeEngine = await window.movemodeSource.createEngine(wasm)
+    }, ENGINE_WASM)
   await page.addScriptTag({ content: driver })
   const idle = await listeners()
   await page.evaluate(() => window.bench.open())
@@ -204,7 +227,11 @@ function merge(runs) {
 
 function flat(value, prefix = "") {
   return Object.entries(value).flatMap(([key, inner]) =>
-    typeof inner === "number" ? [[prefix + key, inner]] : flat(inner, `${prefix}${key}.`),
+    typeof inner === "number"
+      ? [[prefix + key, inner]]
+      : typeof inner === "object"
+        ? flat(inner, `${prefix}${key}.`)
+        : [],
   )
 }
 
@@ -217,14 +244,17 @@ try {
 } finally {
   await browser.close()
 }
-const result = { ...merge(runs), bundle }
+const result = { engine: args.engine, ...merge(runs), bundle }
 if (args.json) await writeFile(args.json, `${JSON.stringify(result, null, 2)}\n`)
 
-const base = args.against ? Object.fromEntries(flat(JSON.parse(await readFile(args.against, "utf8")))) : null
+const against = args.against ? JSON.parse(await readFile(args.against, "utf8")) : null
+const base = against ? Object.fromEntries(flat(against)) : null
 const show = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(Math.abs(n) < 10 ? 3 : 1))
 console.log(
-  `movemode bench: ${result.elements} elements, median of ${runs.length} runs. ms unless a name says otherwise.`,
+  `movemode bench: ${result.elements} elements, ${result.engine} engine, median of ${runs.length} runs. ms unless a name says otherwise.`,
 )
+if (against)
+  console.log(`Compared with ${args.against}: ${against.elements} elements, ${against.engine ?? "js"} engine.`)
 console.log("trace.* fold what the tool drew and reported into one number: a different number is different behavior.")
 console.log(
   "ms/p95/handler/draw/flush are per pointer move; layouts and styles are counts per move; bundle sizes in bytes.",

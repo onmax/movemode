@@ -32,6 +32,10 @@
       "types": "./dist/change.d.mts",
       "default": "./dist/change.mjs"
     },
+    "./engine": {
+      "types": "./dist/engine.d.mts",
+      "default": "./dist/engine.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -40,15 +44,18 @@
   },
   "scripts": {
     "bench": "pnpm build && node bench/run.mjs",
+    "bench:engine": "pnpm build && node bench/kernels.mjs",
     "build": "tsdown",
     "demo": "node demo/build.ts",
     "docs:build": "pnpm --filter movemode-docs build",
     "docs:deploy": "pnpm --filter movemode-docs run deploy",
     "docs:dev": "pnpm --filter movemode-docs dev",
+    "engine": "node scripts/engine.mjs",
     "fmt": "oxfmt",
     "lint": "oxlint --deny-warnings && oxfmt --check",
     "prepack": "pnpm build",
     "test": "pnpm build && vitest run",
+    "test:wasm": "pnpm build && MOVE_ENGINE=wasm vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -56,7 +63,6 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "modern-screenshot": "^4.7.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "playwright": "1.65.1",

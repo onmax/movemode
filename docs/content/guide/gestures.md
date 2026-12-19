@@ -6,25 +6,32 @@ navigation:
 icon: i-lucide-mouse-pointer-click
 ---
 
-Pointer and keyboard controls while movemode is on.
+Pointer and keyboard controls while Design is on.
 
-| Gesture               | Result                                                    |
-| --------------------- | --------------------------------------------------------- |
-| Click                 | Select an element                                         |
-| Drag from blank space | Draw a selection box around whole elements                |
-| Shift + click         | Add or remove an element from the selection               |
-| Drag selected items   | Move the group together, keeping their spacing            |
-| Drag onto a line      | Reorder or move into another container                    |
-| Drag to open space    | Place freely and snap to nearby edges and centers         |
-| Shift + drag          | Lock to one axis, snap at 12px instead of 6px             |
-| Alt + drag            | Place freely, even over a sibling                         |
-| Ctrl or ⌘ + drag      | Drop inside the element under the pointer                 |
-| Arrow keys            | Move one place. With Alt, nudge 1px, or 10px with Shift   |
-| Double-click or Enter | Edit text                                                 |
-| Backspace             | Delete                                                    |
-| Shift + Enter         | Select parent                                             |
-| Ctrl or ⌘ + Z         | Undo. Add Shift to redo                                   |
-| Escape                | Clear selection, or call `onLeave` if nothing is selected |
+| Gesture                      | Result                                                    |
+| ---------------------------- | --------------------------------------------------------- |
+| Click                        | Select an element                                         |
+| Drag from blank space        | Draw a selection box around whole elements                |
+| Shift + click                | Add or remove an element from the selection               |
+| Drag selected items          | Move the group together, keeping their spacing            |
+| Drag onto a line             | Reorder or move into another container                    |
+| Drag to open space           | Place freely and snap to nearby edges and centers         |
+| Shift + drag                 | Lock to one axis, snap at 12px instead of 6px             |
+| Alt + drag                   | Place freely, even over a sibling                         |
+| Ctrl or ⌘ + drag             | Drop inside the element under the pointer                 |
+| Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift   |
+| Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                         |
+| Tab or Shift + Tab           | Select the next or previous sibling                       |
+| Enter                        | Edit text; on an element without text, select its child   |
+| F6                           | Move focus between the page and the element's bar         |
+| Double-click                 | Edit text where there is text, else select the parent     |
+| Shift + Enter                | Select the parent                                         |
+| Ctrl or ⌘ + D                | Duplicate the selection                                   |
+| D                            | Turn Design on or off, with the dock                      |
+| S                            | Open or close the style panel                             |
+| Backspace or Delete          | Delete                                                    |
+| Ctrl or ⌘ + Z                | Undo. Add Shift to redo                                   |
+| Escape                       | Clear selection, or call `onLeave` if nothing is selected |
 
 ## Reorder or place
 
@@ -55,8 +62,49 @@ The agent receives both the snapped alignment and the pixel offset, so it can wr
 
 Hold Shift to lock to the axis you moved along most, keeping the other at 0, and extend every guide to 12px.
 
+## The card
+
+A selected element gets a dark floating card beside it. Its buttons are **Text**, **Style**, **Duplicate** and **Delete**, each with the shortcut above. A small white tab under the card holds four more:
+
+| Button  | Result                                                                            |
+| ------- | --------------------------------------------------------------------------------- |
+| Parent  | Select the element that holds this one (Shift + Enter or double-click)            |
+| Child   | Go back to the element you climbed from, otherwise select the first child (Enter) |
+| Earlier | Move one place earlier among the siblings (Arrow keys)                            |
+| Later   | Move one place later among the siblings (Arrow keys)                              |
+
+Tab and Shift + Tab only select the next or previous sibling; they move nothing.
+
+## The style panel
+
+**Style**, or `S`, opens a panel on the card. It edits the selection's display, flex direction, gap, justify and align, size, font size, weight, line height, tracking, text align, text color, background, opacity, and border color, width, style and radius. Fields that do not apply, such as text fields on an element without words, are left out. Colors can be picked from the colors the page already uses.
+
+The selection also shows resize handles and its padding and margin as zones to drag, as Figma does. Equal sides move together; hold Alt to edit one side.
+
+Each edit is one undo step and reaches the agent as a `Style` line with the old and new value. Pass `panel: false` to `mountMove` or `createMoveTool` to leave the panel and its button out and draw your own with `tool.setStyle(element, prop, value)`, which ignores a bad value, and `tool.styleOf(element)`, which returns the computed values the panel edits.
+
+## Text editing
+
+Enter or the **Text** button edits the words in place. The page's own handlers do not see the keys. Enter keeps the text and Escape cancels. Shift + Enter adds a line break in a block. Pasting inserts plain text.
+
+A strip of formatting buttons appears while editing:
+
+| Shortcut              | Result        |
+| --------------------- | ------------- |
+| Ctrl or ⌘ + B         | Bold          |
+| Ctrl or ⌘ + I         | Italic        |
+| Ctrl or ⌘ + U         | Underline     |
+| Ctrl or ⌘ + Shift + X | Strikethrough |
+| Ctrl or ⌘ + K         | Link          |
+
+Link opens a field: paste an address, or leave it empty to remove the link. Formatting reaches the agent as a `Formatting` line in inline Markdown.
+
+## Duplicate and delete
+
+Ctrl or ⌘ + D, or **Duplicate**, puts a copy next to the original as one undo step. The copy and anything done to it reach the agent as `Duplicated`, with `On the copy` for edits to the copy. Deleting a copy leaves nothing to report. Backspace, Delete or **Delete** removes the element, reported as `Removed`.
+
 ## Keyboard and screen readers
 
-Use Shift + Enter to select a parent container.
+With nothing selected, Enter selects the element that has the focus, or else the first element on the page. Use Shift + Enter to select a parent container, or Tab to walk the siblings. F6 moves the focus from the page into the selected element's bar and back, and says where it went.
 
 Pass a `say` callback that writes to a live region so screen readers announce each step, such as `"Moved to 2 of 3 in div"`.

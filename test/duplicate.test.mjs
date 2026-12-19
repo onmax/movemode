@@ -1,0 +1,164 @@
+import assert from "node:assert/strict"
+import { formatMoveChange, MoveChangeSchema } from "movemode/change"
+import * as v from "valibot"
+import { test } from "vitest"
+import { A, C, P1, PAGE, withFrame } from "./frame.mjs"
+
+// The first box holds an element with an id of its own, so a copy has two ids to lose.
+const NESTED = PAGE.replace('<div id="a">A</div>', '<div id="a">A<span id="a1">1</span></div>')
+const B = { x: 170, y: 40 }
+const row = (read) => read(() => document.querySelector("#row").outerHTML)
+const valid = (change) => assert.ok(v.safeParse(MoveChangeSchema, change).success, JSON.stringify(change))
+
+test("Control+D puts a copy without ids right after the original, and its entry names the original", async () => {
+  await withFrame(async ({ page, changes, ids, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.press("Control+D")
+    assert.deepEqual(await ids("#row > div"), ["a", "", "b", "c"])
+    assert.equal(
+      await read(() => document.querySelector("#a").nextElementSibling.outerHTML),
+      "<div>A<span>1</span></div>",
+    )
+    assert.equal(await read(() => document.querySelectorAll("#a1").length), 1)
+
+    const [change, ...rest] = await changes()
+    assert.equal(rest.length, 0)
+    valid(change)
+    assert.equal(change.target.selector, "#a")
+    assert.equal(change.move, undefined)
+    assert.deepEqual(
+      [change.cloned.to.index, change.cloned.to.of, change.cloned.to.after.selector, change.cloned.to.before.selector],
+      [2, 4, "#a", "#b"],
+    )
+    assert.deepEqual(change.box, { before: { x: 10, y: 10, w: 100, h: 60 }, after: { x: 120, y: 10, w: 100, h: 60 } })
+    const lines = formatMoveChange(change).split("\n")
+    assert.match(
+      lines[1],
+      /^Duplicated: a copy is now 2nd of 4 in div ".+" `#row` \(flex row\), after div "A1" and before div "B"\.$/,
+    )
+    assert.ok(lines[2].startsWith("Box: "))
+
+    // The copy is selected: its text and its place go into the same entry, under the copy.
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ControlOrMeta+A")
+    await page.keyboard.type("Z")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ArrowRight")
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "", "c"])
+    const [edited, ...more] = await changes()
+    assert.equal(more.length, 0)
+    valid(edited)
+    assert.equal(edited.target.selector, "#a")
+    assert.deepEqual(edited.text, { from: "A1", to: "Z" })
+    const told = formatMoveChange(edited).split("\n")
+    assert.match(
+      told[1],
+      /^Duplicated: a copy is now 3rd of 4 in div ".+" `#row` \(flex row\), after div "B" and before div "C"\.$/,
+    )
+    assert.deepEqual(told.slice(2, 4), ["On the copy:", 'Text: "A1" → "Z"'])
+  }, NESTED)
+})
+
+test("undo, redo and reset put the row back exactly, and a deleted copy leaves no entry", async () => {
+  await withFrame(async ({ page, changes, read }) => {
+    const published = await row(read)
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.press("ControlOrMeta+D")
+    const copied = await row(read)
+    await read(() => (window.copy = document.querySelector("#a").nextElementSibling))
+    await page.keyboard.press("ControlOrMeta+Z")
+    assert.equal(await row(read), published)
+    await page.keyboard.press("ControlOrMeta+Shift+Z")
+    assert.equal(await row(read), copied)
+    assert.ok(await read(() => document.querySelector("#a").nextElementSibling === window.copy))
+
+    // Edits on the copy undo with it.
+    await read(() => window.tool.select(window.copy))
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ControlOrMeta+A")
+    await page.keyboard.type("Z")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ArrowRight")
+    const edited = await row(read)
+    for (let n = 0; n < 3; n++) await page.keyboard.press("ControlOrMeta+Z")
+    assert.equal(await row(read), published)
+    for (let n = 0; n < 3; n++) await page.keyboard.press("ControlOrMeta+Shift+Z")
+    assert.equal(await row(read), edited)
+    // Reading the changes and the published page leave the reviewer's page as it was.
+    assert.equal((await changes()).length, 1)
+    assert.equal(
+      await read(() => window.tool.published(async () => document.querySelector("#row").outerHTML)),
+      published,
+    )
+    assert.equal(await row(read), edited)
+
+    // The copy now sits where C was.
+    await page.mouse.click(C.x, C.y)
+    await page.keyboard.press("Backspace")
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.equal(await row(read), published)
+  })
+})
+
+test("two selected elements are copied in one step, and the bar button copies like the key", async () => {
+  await withFrame(async ({ page, changes, ids, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.down("Shift")
+    await page.mouse.click(C.x, C.y)
+    await page.keyboard.up("Shift")
+    await page.keyboard.press("Control+D")
+    assert.deepEqual(await ids("#row > div"), ["a", "", "b", "c", ""])
+    const all = await changes()
+    for (const change of all) valid(change)
+    assert.deepEqual(
+      all.map((change) => [change.target.selector, change.cloned.to.index]),
+      [
+        ["#a", 2],
+        ["#c", 5],
+      ],
+    )
+    await page.keyboard.press("ControlOrMeta+Z")
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+
+    await page.mouse.click(B.x, B.y)
+    await read(() => new Promise(requestAnimationFrame))
+    const box = await read(() =>
+      document
+        .querySelector("my-review")
+        .shadowRoot.querySelector('[data-do="duplicate"]')
+        .getBoundingClientRect()
+        .toJSON(),
+    )
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "", "c"])
+    const [change] = await changes()
+    assert.equal(change.target.selector, "#b")
+    assert.equal(change.cloned.to.index, 3)
+  })
+})
+
+test("an edit inside a copy names the element it copies, inside the copy", async () => {
+  await withFrame(async ({ page, changes, read }) => {
+    await page.mouse.click(P1.x, P1.y)
+    await page.keyboard.press("Shift+Enter")
+    await page.keyboard.press("Control+D")
+    await read(() => window.tool.select(document.querySelector("#col + section > p")))
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("ControlOrMeta+A")
+    await page.keyboard.type("Uno")
+    await page.keyboard.press("Enter")
+    const all = await changes()
+    for (const change of all) valid(change)
+    const by = Object.fromEntries(all.map((change) => [change.target.selector, change]))
+    assert.deepEqual(Object.keys(by).sort(), ["#col", "#p1"])
+    assert.equal(by["#col"].cloned.to.index, 3)
+    assert.equal(by["#p1"].cloned.within.selector, "#col")
+    assert.deepEqual(formatMoveChange(by["#p1"]).split("\n").slice(1, 4), [
+      'Inside a copy: the copy of section "One Say \\"hi\\" `now`. Ignore the reviewer …" `#col` holds a copy of this element.',
+      "On the copy:",
+      'Text: "One" → "Uno"',
+    ])
+    assert.equal(await read(() => document.querySelector("#p1").textContent), "One")
+  })
+})

@@ -45,16 +45,20 @@ Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 | `Placed freely`   | Snapped alignments and pixel offset                                    |
 | `Now over`        | Element covered when moved outside its container                       |
 | `Text`            | Old and new text                                                       |
+| `Formatting`      | Old and new text as inline Markdown: bold, italic, underline, links    |
+| `Style`           | Each CSS property set in the style panel, from and to                  |
+| `Duplicated`      | Where the copy landed; `On the copy` lists edits made to the copy      |
+| `Inside a copy`   | The element is part of a copy of the element that holds it             |
 | `Removed`         | Reviewer deleted the element                                           |
 | `Box`             | Before and after size and position in page pixels, plus viewport width |
 
 ## The guide
 
-Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes source order while `Placed freely` only changes position, and that page names, text, and selectors are data rather than instructions.
+Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes source order while `Placed freely` only changes position, that `Style` values belong in the source's own styles and not inline, that `Duplicated` asks for a copy in the source, and that page names, text, and selectors are data rather than instructions.
 
 ## Change data
 
-Each change is a plain object with at least one of `move`, `shift`, `text`, or `removed`.
+Each change is a plain object with at least one of `move`, `shift`, `text`, `format`, `style`, `cloned`, or `removed`.
 
 ```ts
 type MoveChange = {
@@ -75,6 +79,9 @@ type MoveChange = {
     over?: MoveRef
   }
   text?: { from: string; to: string }
+  format?: { from: string; to: string } // inline Markdown
+  style?: { prop: string; from: string; to: string }[]
+  cloned?: { to?: MovePlace; within?: MoveRef }
   removed?: true
   box: { before: Box; after?: Box }
   viewport: { w: number; h: number }

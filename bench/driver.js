@@ -19,6 +19,7 @@ function mount() {
     pathOf: (element) => targets.pathOf(element),
     labelOf: targets.labelOf,
     isPage: (element) => element !== host,
+    engine: window.movemodeEngine,
   })
   return { tool, host }
 }
@@ -198,6 +199,16 @@ window.bench = {
     await frameDone()
     const samples = []
     for (let i = 0; i < STEPS; i++) samples.push(await step(() => scrollBy(0, i < STEPS / 2 ? 6 : -6)))
+    return { samples, trace }
+  },
+  /** The pointer crosses the page with a card selected and the style panel open, as it is from 1024px wide. */
+  async selectPanel() {
+    await settle()
+    tool.select(grid().children[1])
+    await frameDone()
+    const samples = []
+    for (const point of path(document.querySelector("main").getBoundingClientRect(), STEPS))
+      samples.push(await step(() => fire("pointermove", point.x, point.y, { buttons: 0 })))
     return { samples, trace }
   },
   async marquee() {
