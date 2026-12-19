@@ -103,10 +103,7 @@ test("the card is a dark pill with 28px buttons and a quiet focus ring", async (
         background: bar.backgroundColor,
         border: bar.border,
         radius: bar.borderRadius,
-        heights: Array.from(
-          root.querySelectorAll(".mv-bar button, .mv-nav button"),
-          (el) => el.getBoundingClientRect().height,
-        ),
+        heights: Array.from(root.querySelectorAll(".mv-bar button"), (el) => el.getBoundingClientRect().height),
         focused: parent.matches(":focus-visible"),
         ring: [ring.outlineStyle, ring.outlineWidth, ring.outlineColor, ring.outlineOffset],
         keys: parent.getAttribute("aria-keyshortcuts"),
@@ -116,7 +113,7 @@ test("the card is a dark pill with 28px buttons and a quiet focus ring", async (
     assert.equal(look.background, "rgba(17, 17, 17, 0.92)")
     assert.equal(look.border, "1px solid rgba(255, 255, 255, 0.12)")
     assert.equal(look.radius, "12px")
-    assert.ok(look.heights.length > 5 && look.heights.every((height) => height === 28), String(look.heights))
+    assert.ok(look.heights.length === 4 && look.heights.every((height) => height === 28), String(look.heights))
     assert.equal(look.focused, true)
     assert.deepEqual(look.ring, ["solid", "1px", "rgba(255, 255, 255, 0.45)", "-1px"])
     assert.equal(look.keys, "Shift+Enter")

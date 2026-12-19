@@ -338,3 +338,39 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
   assert.equal(await site.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
 })
+
+// Opening Style shows the whole panel: nothing inside it scrolls, and all of it is in the viewport.
+for (const [width, height, selectors] of [
+  [1280, 800, ["h1", "#features h2 + p", "#pricing article", ".foot"]],
+  [1280, 720, ["#pricing article"]],
+]) {
+  test(`opening Style at ${width}×${height} shows the whole panel for ${selectors.join(", ")}`, async () => {
+    const { page, site, errors, click } = await open(width, height)
+    const frame = await page.locator("iframe").boundingBox()
+    for (const selector of selectors) {
+      await click(selector)
+      await site.locator("move-mode .mv-bar [data-do=style]").click()
+      await site.locator("move-mode .mv-panel").waitFor()
+      await site.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+      const shown = await site.evaluate(() => {
+        const root = document.querySelector("move-mode").shadowRoot
+        const body = root.querySelector(".mv-panel-body")
+        const card = root.querySelector(".mv-card").getBoundingClientRect()
+        return {
+          scrolls: body.scrollHeight - body.clientHeight,
+          card: card.toJSON(),
+          width: innerWidth,
+          height: innerHeight,
+        }
+      })
+      assert.ok(shown.scrolls <= 0, `${selector} scrolls ${shown.scrolls}`)
+      assert.ok(
+        shown.card.top >= 0 && shown.card.bottom <= frame.height && shown.card.left >= 0 && shown.card.right <= width,
+        `${selector} ${JSON.stringify(shown)}`,
+      )
+      await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
+    }
+    assert.deepEqual(errors, [])
+  })
+}

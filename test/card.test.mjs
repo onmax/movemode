@@ -23,19 +23,37 @@ const open = async (page) => {
   await page.frames()[1].locator(".mv-bar [data-do=style]").click()
 }
 
-test("the three moves sit in their own pill outside the card, level with its row and within 10px", async () => {
+test("the three moves sit bare right above the card, left-aligned within 2px, closed and open", async () => {
   await withFrame(async ({ page, read }) => {
-    await read(() => window.tool.select(document.querySelector("#b")))
-    const closed = await boxes(read, "#b")
+    await page.mouse.click(40, 15)
+    await read(() => window.tool.select(document.querySelector("#p1")))
+    const closed = await boxes(read)
     await open(page)
-    for (const shown of [closed, await boxes(read, "#b")]) {
-      assert.ok(shown.nav.right <= shown.card.left && shown.card.left - shown.nav.right <= 10, JSON.stringify(shown))
-      assert.ok(Math.abs(shown.nav.top - shown.card.top) <= 1, "level with the row")
+    for (const shown of [closed, await boxes(read)]) {
+      assert.ok(Math.abs(shown.nav.left - shown.card.left) <= 2, JSON.stringify(shown))
+      assert.ok(shown.card.top - shown.nav.bottom >= 3 && shown.card.top - shown.nav.bottom <= 5, JSON.stringify(shown))
+      assert.ok(shown.nav.width <= 64 && shown.nav.height <= 20, "small")
     }
-    const inside = await read(
-      () => document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-card [data-do=parent]").length,
-    )
-    assert.equal(inside, 0)
+    const look = await read(() => {
+      const root = document.querySelector("my-review").shadowRoot
+      const nav = getComputedStyle(root.querySelector(".mv-nav"))
+      return {
+        bg: nav.backgroundColor,
+        border: nav.borderTopWidth,
+        shadow: nav.boxShadow,
+        blur: nav.backdropFilter,
+        inside: root.querySelectorAll(".mv-card [data-do=parent]").length,
+      }
+    })
+    assert.deepEqual(look, { bg: "rgba(0, 0, 0, 0)", border: "0px", shadow: "none", blur: "none", inside: 0 })
+  })
+})
+
+test("the moves go below a card at the very top of the viewport", async () => {
+  await withFrame(async ({ read }) => {
+    await read(() => window.tool.select(document.querySelector("#b")))
+    const shown = await boxes(read, "#b")
+    if (shown.card.top - 4 - shown.nav.height < 0) assert.ok(shown.nav.top >= shown.card.bottom, JSON.stringify(shown))
   })
 })
 
@@ -58,7 +76,7 @@ test("opening the style panel leaves the row where it was, and it grows upward f
       Math.abs(after.bar.top - before.bar.top) <= 1 && Math.abs(after.bar.left - before.bar.left) <= 1,
       "row stays",
     )
-    assert.ok(after.nav.left - after.card.right <= 10 || after.card.left - after.nav.right <= 10, "pill by the card")
+    assert.ok(Math.abs(after.nav.left - after.card.left) <= 2, "moves above the card")
     assert.ok(after.card.bottom <= after.el.top, "the panel does not cover the box")
   })
 })
