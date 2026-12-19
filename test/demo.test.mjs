@@ -28,15 +28,19 @@ async function open(width, height = 800, search = "") {
   page.on("pageerror", (error) => errors.push(String(error)))
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()))
   await page.goto(URL + search)
-  // The page and the tool run in a frame that ends above the dock, and the dock is in the page around it.
+  // The page and the tool run in a frame that starts below the dock, and the dock is in the page around it.
   const site = page.frames()[1]
   const demo = page.locator("movemode-demo")
-  const box = (selector) =>
-    site.evaluate((s) => {
+  // An element's rect in the page's coordinates, for the mouse: the frame starts below the pill.
+  const box = async (selector) => {
+    const r = await site.evaluate((s) => {
       const el = document.querySelector(s)
       el.scrollIntoView({ block: "center" })
       return el.getBoundingClientRect().toJSON()
     }, selector)
+    const frame = await page.locator("iframe").boundingBox()
+    return { ...r, x: r.x + frame.x, y: r.y + frame.y }
+  }
   // A point inside the element, clear of its left edge where the selection outline sits.
   const click = async (selector, options) => {
     const r = await box(selector)
@@ -112,10 +116,11 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
-  // The page's frame, and so all of the tool, ends above the pill.
-  const pillTop = (await demo.locator(".pill").boundingBox()).y
+  // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts below it.
+  const pillBox = await demo.locator(".pill").boundingBox()
   const frame = await page.locator("iframe").boundingBox()
-  assert.ok(frame.y + frame.height <= pillTop - 8, JSON.stringify({ frame, pillTop }))
+  assert.ok(pillBox.y <= 16 && frame.y >= pillBox.y + pillBox.height + 8, JSON.stringify({ frame, pillBox }))
+  assert.ok(Math.abs(frame.y + frame.height - (await page.evaluate(() => innerHeight))) <= 1, JSON.stringify(frame))
 
   // The parent button selects the element that holds the heading.
   await site.locator("move-mode .mv-nav [data-do=parent]").click()
@@ -193,14 +198,14 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await waitForReadout(page)
   assert.equal(await demo.locator(".engine").textContent(), "Rust")
 
-  // The panel opens above the pill without moving it, and lists the changes as the agent gets them before the guide.
+  // The panel opens below the pill without moving it, and lists the changes as the agent gets them before the guide.
   const pill = await demo.locator(".pill").boundingBox()
   await toggle.click()
   assert.equal(await toggle.getAttribute("aria-expanded"), "true")
   const panel = await demo.locator("#agent").boundingBox()
   assert.deepEqual(await demo.locator(".pill").boundingBox(), pill)
   assert.ok(
-    panel.width <= 420 && panel.height <= 480 && panel.y >= 0 && panel.y + panel.height <= pill.y,
+    panel.width <= 420 && panel.height <= 480 && panel.y >= pill.y + pill.height && panel.y + panel.height <= 800,
     JSON.stringify(panel),
   )
   const rows = demo.locator(".changes li")
@@ -321,20 +326,20 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
   for (const button of await demo.locator(".pill button").all())
     assert.ok((await button.boundingBox()).height >= 28, await button.getAttribute("data-do"))
 
-  // The agent panel is a sheet above the pill.
+  // The agent panel is a sheet below the pill.
   await toggle.click()
   const sheet = await inside(demo.locator("#agent"))
-  assert.ok(sheet.width >= 370 && sheet.y + sheet.height <= pill.y, JSON.stringify({ sheet, pill }))
+  assert.ok(sheet.width >= 370 && sheet.y >= pill.y + pill.height, JSON.stringify({ sheet, pill }))
   await page.keyboard.press("Escape")
   assert.ok(await demo.locator("#agent").isHidden())
 
-  // The style panel is a sheet at the bottom of the page's frame, which ends above the pill.
+  // The style panel is a sheet at the bottom of the page's frame, which starts below the pill.
   await click("h1")
   await page.keyboard.press("s")
   const styles = await inside(site.locator("move-mode .mv-card"))
   const frame = await page.locator("iframe").boundingBox()
   assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, frame.y + frame.height])
-  assert.ok(styles.y + styles.height <= (await inside(demo.locator(".pill"))).y, JSON.stringify({ styles, pill }))
+  assert.ok(styles.y >= pill.y + pill.height, JSON.stringify({ styles, pill }))
   assert.equal(await site.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
 })

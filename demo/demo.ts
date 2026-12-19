@@ -12,7 +12,8 @@ button{all:unset;box-sizing:border-box;cursor:pointer}
 svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 kbd{display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;background:var(--tint);font:500 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center}
 .dock{position:fixed;left:50%;bottom:64px;translate:-50% 0;width:max-content;max-width:calc(100vw - 16px)}
-:host([data-shell]) .dock{bottom:12px}
+:host([data-shell]) .dock{top:12px;bottom:auto}
+:host([data-shell]) .pop{top:calc(100% + 8px);bottom:auto}
 .pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid rgb(255 255 255/12%);border-radius:12px;background:rgb(17 17 17/92%);box-shadow:0 8px 24px rgb(0 0 0/25%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#d4d4d4;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
 .pill i{flex:none;width:4px}
 .pill button{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;transition:background-color 150ms var(--ease),color 150ms var(--ease)}
@@ -71,6 +72,7 @@ pre{margin:0;padding:8px 10px;border-radius:6px;background:var(--tint);font:400 
   .readouts{flex-direction:column;align-items:flex-start;justify-content:center;gap:0;font-size:11px;line-height:13px}
   .pop{left:0;translate:none;width:100%}
   .agent{max-height:min(70vh,100dvh - var(--lift,0px) - 120px)}
+  :host([data-shell]) .dock{top:8px;bottom:auto}
 }
 @media(prefers-reduced-motion:reduce){.pill button,.quiet{transition:none}}
 `
@@ -89,7 +91,8 @@ const MOD = MAC ? "⌘" : "Ctrl "
 const STRESS = 5000
 const SAMPLES = 120
 
-// `pnpm demo` shows the page in a frame that ends above the dock, so nothing of the page or the tool goes under it.
+// `pnpm demo` shows the page in a frame that starts below the dock at the top, so nothing of the page or the tool goes
+// under it, and a host's own bar along the bottom (Drop's review pill) never covers the dock.
 // The dock then lives in the frame's parent, and its keys, clicks and clipboard are that window's. Loaded into a page
 // on its own, as the docs playground does, the dock floats over the page.
 const shell = frameElement?.hasAttribute("data-movemode-page") ? frameElement : null
@@ -202,14 +205,16 @@ const tool = mountMove({
   say: (text) => (status.textContent = text),
 })
 dockWindow.document.documentElement.append(host)
-// The frame ends a gap above the pill, however tall it wraps.
+// The frame starts a gap below the pill, however tall it wraps.
 if (shell) {
   const dock = $(".dock")
   const fit = () =>
     dockWindow.document.documentElement.style.setProperty(
       "--dock-room",
-      `${dockWindow.innerHeight - dock.getBoundingClientRect().top + 12}px`,
+      `${dock.getBoundingClientRect().bottom + 12}px`,
     )
+  // Shown inside another app, such as a Drop review, the host's own bar floats along the bottom: the frame ends above it.
+  if (dockWindow !== dockWindow.top) dockWindow.document.documentElement.style.setProperty("--host-room", "64px")
   new dockWindow.ResizeObserver(fit).observe(dock)
   dockWindow.addEventListener("resize", fit)
 }
@@ -237,7 +242,7 @@ function readout() {
 }
 
 // On a narrow screen the card with the style panel open is a sheet at the bottom, so the pill rides above it, unless
-// the page's frame already ends above the pill.
+// the page's frame already starts below the pill.
 const toolRoot = document.querySelector("move-mode")!.shadowRoot!
 let lifted = 0
 if (!shell)

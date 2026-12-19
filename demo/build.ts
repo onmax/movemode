@@ -22,7 +22,7 @@ const framed = page.replace(
   "</body>",
   () => `<script>${script.replaceAll("</script", "<\\/script")}</script>\n  </body>`,
 )
-// The page goes in a frame that ends above the dock, which the script puts in this shell around it.
+// The page goes in a frame that starts below the dock, which the script puts in this shell around it.
 const title = /<title>(.*?)<\/title>/s.exec(page)?.[1] ?? "movemode"
 const shell = `<!doctype html>
 <html lang="en">
@@ -32,7 +32,7 @@ const shell = `<!doctype html>
     <title>${title}</title>
     <style>
       html,body{height:100%;margin:0;overflow:hidden;background:#e7e5e4}
-      iframe{display:block;width:100%;height:calc(100% - var(--dock-room,0px));border:0;box-shadow:0 1px 0 rgb(0 0 0/8%)}
+      iframe{display:block;width:100%;height:calc(100% - var(--dock-room,0px) - var(--host-room,0px));margin-top:var(--dock-room,0px);border:0;box-shadow:0 1px 0 rgb(0 0 0/8%)}
     </style>
   </head>
   <body>
