@@ -3,7 +3,7 @@
   "playground": "Try the playground",
   "guide": "Read the guide",
   "agent": "Agent prompt",
-  "prompt": "Add movemode to this project. Do not install it from npm yet: movemode on npm is only an empty placeholder until the first release. Clone https://github.com/onmax/movemode.git locally, run pnpm install and pnpm build with Node 22.12+, and link that local checkout into this project. Mount it in the browser with mountMove from \"movemode\", passing ignore for our own UI controls, and wire a toggle to tool.start() and tool.stop(). Format tool.changes() with formatMoveChange and MOVE_GUIDE from \"movemode/change\". See docs/content/guide/installation.md in the checkout for options and CSS color variables.",
+  "prompt": "Add movemode to this project: install the movemode package from npm. Mount it in the browser with mountMove from \"movemode\", passing ignore for our own UI controls, and wire a toggle to tool.start() and tool.stop(). Format tool.changes() with formatMoveChange and MOVE_GUIDE from \"movemode/change\". See https://movemode.onmax.me/guide/installation for options and CSS color variables.",
   "copy": "Copy",
   "copied": "Copied",
   "reset": "Reset",

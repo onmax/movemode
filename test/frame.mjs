@@ -23,7 +23,7 @@ export const ABS = { x: 425, y: 210 }
 export const ENGINE = process.env.MOVE_ENGINE === "wasm" ? "wasm" : "js"
 
 // The built functions as a host would carry them into a frame it can only send text to.
-const TOOL = `<script>
+const toolScript = (snap) => `<script>
 (async () => {
 window.engine = await (${createEngine.toString()})("${ENGINE_WASM}");
 const targets = (${createTargets.toString()})();
@@ -35,6 +35,7 @@ window.tool = (${createMoveTool.toString()})({
   pathOf: (element) => targets.pathOf(element),
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
+  ${snap === undefined ? "" : `snap: ${snap},`}
   onChange: () => window.onMoveChange?.(),
   engine: ${ENGINE === "wasm" ? "window.engine" : "undefined"},
 });
@@ -42,11 +43,11 @@ tool.start();
 })().catch((error) => { window.failed = String(error) });
 </script>`
 
-export async function withFrame(run, html = PAGE, reducedMotion = "reduce") {
+export async function withFrame(run, html = PAGE, reducedMotion = "reduce", snap) {
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion })
-    const doc = html.replace("</body>", `${TOOL}</body>`)
+    const doc = html.replace("</body>", `${toolScript(snap)}</body>`)
     await context.route("**/*", (route) =>
       route.fulfill({
         contentType: "text/html; charset=utf-8",

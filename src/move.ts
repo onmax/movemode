@@ -26,6 +26,12 @@ export type MoveEnv = MoveEvents & {
   engine?: MoveEngine
   /** False leaves out the style panel and its bar button, for a host that draws its own with `setStyle`. */
   panel?: boolean
+  /**
+   * How close, in pixels, an edge or center must come to another before the dragged element jumps onto it. 6 by
+   * default, 12 from a container's edges and while Shift holds a straight line. A small number is for quick drafts,
+   * where a nudge should stay where it was put and only an almost exact match pulls; 0 turns snapping off.
+   */
+  snap?: number
 }
 export type MoveTool = {
   start: () => void
@@ -91,8 +97,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const EASE = "cubic-bezier(0.645, 0.045, 0.355, 1)"
   const GLIDE = 220
   const REACH = 24
-  const SNAP = 6
-  const HOLD = 12
+  const SNAP = Math.max(0, env.snap ?? 6)
+  const HOLD = SNAP * 2
   const NEAR = 160
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches
   const one = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max)
@@ -2506,14 +2512,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const { origin } = drag
       if (Math.abs(drag.dx) <= SNAP) drag.dx = 0
       if (Math.abs(drag.dy) <= SNAP) drag.dy = 0
-      const snap = snapTo(
-        drag.el,
-        { ...origin, x: origin.x + drag.dx, y: origin.y + drag.dy },
-        x,
-        y,
-        drag.line ? HOLD : SNAP,
-        picked,
-      )
+      const snap = SNAP
+        ? snapTo(
+            drag.el,
+            { ...origin, x: origin.x + drag.dx, y: origin.y + drag.dy },
+            x,
+            y,
+            drag.line ? HOLD : SNAP,
+            picked,
+          )
+        : { x: null, y: null }
       if (drag.dx && snap.x) drag.dx += Math.round(snap.x.by)
       if (drag.dy && snap.y) drag.dy += Math.round(snap.y.by)
       drag.guides = [drag.dx ? snap.x : null, drag.dy ? snap.y : null].flatMap((guide) => (guide ? [guide] : []))
