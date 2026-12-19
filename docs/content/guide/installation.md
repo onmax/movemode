@@ -55,16 +55,14 @@ The dock shows a **Design** toggle (key `D`). With a dock the tool starts off an
 
 ## Rust engine
 
-Snapping and the selection box repeat their geometry on every pointer move. `movemode/engine` runs it in WebAssembly built from Rust, with the same results as the JavaScript default.
+The tool's per-pointer-move geometry (snapping, box selection, drop-slot search, container hit-testing, resize/spacing zones, and card placement) runs in Rust compiled to WebAssembly. `mountMove` loads it by default and falls back to the identical JavaScript twin on pages where WebAssembly cannot start (such as a strict CSP).
 
 ```ts [review.ts]
-import { createEngine, ENGINE_WASM } from "movemode/engine"
-
-const tool = mountMove({ engine: await createEngine(ENGINE_WASM) })
-tool.useEngine(null) // back to JavaScript
+const tool = mountMove() // uses the Rust WebAssembly engine by default
+const jsOnly = mountMove({ engine: null }) // opt out and stay in JavaScript
 ```
 
-`createMoveTool` takes the same `engine` option, and `tool.useEngine(engine | null)` switches at any time. `createJsEngine()` is the JavaScript version.
+`createMoveTool` accepts an `engine` created with `createEngine(ENGINE_WASM)` from `movemode/engine`, and `tool.useEngine(engine | null)` switches at any time. `createJsEngine()` is the standalone JavaScript twin.
 
 ## Add the dock
 

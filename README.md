@@ -56,14 +56,13 @@ Editing text shows bold, italic, underline, strikethrough and link buttons: Ctrl
 
 ## Rust engine
 
-Snapping and the box selection can run in WebAssembly built from Rust, with the same results as the JavaScript default:
+`mountMove` loads the Rust WebAssembly geometry engine by default (snapping, box selection, drop-slot search, container hit-testing, resize handles/spacing, and card placement) and falls back to the identical JavaScript twin if WebAssembly cannot start (such as under a strict CSP). Pass `engine: null` to stay in JavaScript:
 
 ```ts
-import { createEngine, ENGINE_WASM } from "movemode/engine"
-
-const tool = mountMove({ engine: await createEngine(ENGINE_WASM) })
-tool.useEngine(null) // back to JavaScript
+const tool = mountMove({ engine: null }) // opt out of WebAssembly
 ```
+
+For `createMoveTool` in a sandboxed frame, pass `engine: await createEngine(ENGINE_WASM)` from `movemode/engine`, or call `tool.useEngine(engine | null)` at any time.
 
 On a server, validate browser changes with `MoveChangeSchema` from `movemode/change`, without a DOM.
 

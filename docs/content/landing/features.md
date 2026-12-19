@@ -10,7 +10,7 @@ Based on the library, playground, and homepage brief.
 | Style             | Edit display, spacing, size, type, color and borders from a panel on the card.                   | all  | live   | src/move.ts                 |
 | Duplicate         | Copy an element next to the original and edit the copy.                                          | all  | live   | src/move.ts                 |
 | Design dock       | A toggle with Undo, Redo and Reset while Design is on.                                           | all  | live   | src/mount.ts                |
-| Rust engine       | Snapping and box selection in WebAssembly, with the same results.                                | all  | live   | src/engine.ts               |
+| Rust engine       | Full geometry engine in WebAssembly by default in `mountMove`, with a JS fallback.               | all  | live   | src/engine.ts               |
 | History           | Undo, redo, revert one element or reset the preview.                                             | all  | live   | src/move.ts                 |
 | Agent feedback    | Copy a description of each change relative to the published page.                                | all  | live   | src/change.ts, demo/demo.ts |
 

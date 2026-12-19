@@ -9,19 +9,21 @@ let browser
 afterAll(() => browser?.close())
 
 async function open(options) {
-  const script = await readFile(new URL("../dist/index.mjs", import.meta.url), "utf8")
   browser ??= await chromium.launch()
   const page = await browser.newPage({ viewport: { width: 900, height: 600 }, reducedMotion: "reduce" })
   const errors = []
   page.on("pageerror", (error) => errors.push(String(error)))
-  await page.route("**/*", (route) =>
-    route.request().url().endsWith(".mjs")
-      ? route.fulfill({ contentType: "text/javascript", body: script })
-      : route.fulfill({
-          contentType: "text/html; charset=utf-8",
-          body: `<!doctype html><style>body{margin:0}p{height:40px;margin:0}</style>${BODY}<script type="module">window.movemode = await import("/index.mjs")</script>`,
-        }),
-  )
+  await page.route("**/*", async (route) => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith(".mjs")) {
+      const body = await readFile(new URL(`../dist${pathname}`, import.meta.url), "utf8")
+      return route.fulfill({ contentType: "text/javascript", body })
+    }
+    return route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><style>body{margin:0}p{height:40px;margin:0}</style>${BODY}<script type="module">window.movemode = await import("/index.mjs")</script>`,
+    })
+  })
   await page.goto("https://page.test/")
   await page.waitForFunction(() => window.movemode)
   await page.evaluate((options) => {

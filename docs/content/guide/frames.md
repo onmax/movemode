@@ -37,13 +37,14 @@ frame.srcdoc = `${page}<script>${script.replaceAll("</script", "<\\/script")}</s
 
 `createMoveTool(env)` takes the pieces `mountMove` wires up for you.
 
-| Field                        | Purpose                                                           |
-| ---------------------------- | ----------------------------------------------------------------- |
-| `layer`                      | Element above the page, styled with `MOVE_CSS`, for tool overlays |
-| `pathOf`                     | Returns a selector for an element                                 |
-| `labelOf`                    | Returns a readable label, such as `a "Start free"`                |
-| `isPage`                     | Returns `false` for your own UI so it cannot be selected          |
-| `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                     |
+| Field                        | Purpose                                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `layer`                      | Element above the page, styled with `MOVE_CSS`, for tool overlays                                         |
+| `pathOf`                     | Returns a selector for an element                                                                         |
+| `labelOf`                    | Returns a readable label, such as `a "Start free"`                                                        |
+| `isPage`                     | Returns `false` for your own UI so it cannot be selected                                                  |
+| `engine`                     | Optional `MoveEngine` from `createEngine(ENGINE_WASM)` (`movemode/engine`); falls back to JS when omitted |
+| `onChange`, `onLeave`, `say` | Same callbacks as `mountMove`                                                                             |
 
 Set `--hi`, `--hi-fill`, `--sf`, and optional `--guide` on the shadow host. See [Colors](/guide/installation#colors).
 
