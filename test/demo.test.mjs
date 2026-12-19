@@ -199,14 +199,14 @@ test("Reset asks first: Cancel and Escape keep the edits, and Reset puts the pag
   await reset.focus()
   assert.ok(await reset.isEnabled())
 
-  // It opens below the dock, centred on it, names itself and its note, and starts on Reset.
+  // It opens below the dock, centred on it, names itself and its note, and starts on Cancel.
   await reset.click()
   await dialog.waitFor()
   assert.equal(await dialog.getAttribute("role"), "alertdialog")
   assert.equal(await dialog.getByRole("heading").textContent(), "Reset all changes?")
   assert.equal(await dialog.locator("#confirm-note").textContent(), "This undoes every edit on the page.")
   assert.deepEqual(await dialog.locator("button").allTextContents(), ["Cancel", "Reset"])
-  assert.equal(await focused(), "confirm")
+  assert.equal(await focused(), "cancel")
   const pill = await demo.locator(".history").boundingBox()
   const box = await dialog.boundingBox()
   assert.ok(box.y >= pill.y + pill.height, JSON.stringify({ box, pill }))

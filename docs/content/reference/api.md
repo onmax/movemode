@@ -145,11 +145,11 @@ type MoveEnv = MoveEvents & {
   snap?: number // px an edge or center must come within to be pulled onto another; 6 by default, 0 is off
 }
 
-type MoveState = { rev: number; undo: boolean; redo: boolean; selected: string | null }
+type MoveState = { rev: number; undo: boolean; redo: boolean; changed: number; selected: string | null }
 type MoveEntry = { change: MoveChange; element: Element }
 ```
 
-`MoveState.selected` is a short name such as `a.btn` (tag, id, and first two classes), not a unique selector.
+`MoveState.changed` is how many elements have edits. It is cheap, so use it to enable a Reset button, and call `changes()` only when you hand the edits to an agent: it undoes and redoes the whole history to measure it. `MoveState.selected` is a short name such as `a.btn` (tag, id, and first two classes), not a unique selector.
 
 ```ts
 type MoveChange = {

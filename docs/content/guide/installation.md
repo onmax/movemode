@@ -38,20 +38,20 @@ While on (Design), clicks select elements instead of firing page links and butto
 
 ## Add the dock
 
-If you do not want to build a toggle, pass `dock`:
+If you do not want to build a toggle, pass `dock`. It floats 64px above the bottom of the window, centred, with a Design button that D also presses:
 
 ```ts [review.ts]
 const tool = mountMove({ dock: true })
-// or: mountMove({ dock: { at: "bottom", document: frame.contentDocument } })
+// or: mountMove({ dock: { at: "bottom", document: parent.document } })
 ```
 
-| Option       | Meaning                                                                      |
-| ------------ | ---------------------------------------------------------------------------- |
-| `dock: true` | The dock with its default placement                                          |
-| `at`         | `"top"` or `"bottom"` of the page                                            |
-| `document`   | The document the dock goes in and listens for keys on, for a page in a frame |
+| Option       | Meaning                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `dock: true` | The dock with its default placement                                                                              |
+| `at`         | `"top"` or `"bottom"` of the page                                                                                |
+| `document`   | The document the dock goes in and listens for keys on, such as `parent.document` for a page that runs in a frame |
 
-The dock shows a **Design** toggle (key `D`). With a dock the tool starts off and the toggle starts and stops it; `start()` and `stop()` keep the toggle in sync, and Escape with nothing selected turns it off. While Design is on, **Undo**, **Redo** and **Reset** appear right next to the toggle, on the page side: below it when the dock is at the top, above it when it is at the bottom. Reset asks for confirmation.
+The dock shows a **Design** toggle (key `D`). With a dock the tool starts off and the toggle starts and stops it; `start()` and `stop()` keep the toggle in sync, and Escape with nothing selected turns it off. While Design is on, **Undo**, **Redo** and **Reset** appear right next to the toggle, on the page side: below it when the dock is at the top, above it when it is at the bottom. Reset asks before it puts everything back. `at: "top"` puts the dock 12px below the top of the window, with the history buttons under it. In another document, ⌘Z and Ctrl Y work there too. `onChange` and `onLeave` still reach you, and the dock reads the same `--mv-pill-*` properties as the element toolbar, set on `move-mode-dock`.
 
 ## Rust engine
 
@@ -66,22 +66,9 @@ tool.useEngine(null) // back to JavaScript
 
 `createMoveTool` takes the same `engine` option, and `tool.useEngine(engine | null)` switches at any time. `createJsEngine()` is the JavaScript version.
 
-## Add the dock
-
-Pass `dock: true` for a ready-made toggle instead of your own. It floats 64px above the bottom of the window, centred, with a Design button that D also presses. While Design is on, Undo, Redo and Reset show beside it, on the page's side, and Reset asks before it puts everything back.
-
-```ts [review.ts]
-import { mountMove } from "movemode"
-
-const tool = mountMove({ dock: true })
-tool.start() // Optional: the tool starts off, and the toggle turns it on.
-```
-
-`dock: { at: "top" }` puts it 12px below the top of the window, with the history buttons under it. `document` puts it in another document, such as the parent of the frame the page runs in, and reads ⌘Z and Ctrl Y there too. `start()`, `stop()` and Escape with nothing selected keep the toggle in step; `onChange` and `onLeave` still reach you. The dock reads the same `--mv-pill-*` properties as the element toolbar, set on `move-mode-dock`.
-
 ## Track state
 
-`onChange` fires on every selection and edit. Check `state.rev` so you only call `tool.changes()` when the page changed.
+`onChange` fires on every selection and edit. Check `state.rev` so you only call `tool.changes()` when the page changed. `state.changed` is a cheap count of the elements with edits, for a badge or a Reset button.
 
 ```ts [review.ts]
 import { mountMove, type MoveState } from "movemode"
@@ -93,7 +80,7 @@ const tool = mountMove({
     redoButton.disabled = !state.redo
     if (state.rev === rev) return
     rev = state.rev
-    countBadge.textContent = String(tool.changes().length)
+    countBadge.textContent = String(state.changed)
   },
   // What just happened, for a live region.
   say: (text) => (liveRegion.textContent = text),

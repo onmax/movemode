@@ -1,7 +1,14 @@
 import type { MoveChange, MoveEdge, MovePlace, MoveRef } from "./change.ts"
 import type { MoveEngine } from "./engine.ts"
 
-export type MoveState = { rev: number; undo: boolean; redo: boolean; selected: string | null }
+export type MoveState = {
+  rev: number
+  undo: boolean
+  redo: boolean
+  /** How many elements have edits now. Cheap, unlike `changes()`, so a toolbar can use it to enable Reset. */
+  changed: number
+  selected: string | null
+}
 export type MoveEntry = { change: MoveChange; element: Element }
 export type MoveEvents = {
   /** Runs after every selection and every edit. `rev` grows only when the page changed. */
@@ -822,7 +829,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       host.focus({ preventScroll: true })
       show(range)
       if (href === undefined) place()
-      else format("a", href.trim(), range)
+      else if (
+        !href.trim() ||
+        /^(https?:|mailto:|tel:|#|[^:]*$|[^:]*[/?#])/i.test(href.trim().replace(/[\p{Cc}\s]/gu, ""))
+      )
+        format("a", href.trim(), range)
+      else {
+        show(range)
+        env.say?.("A link can start with http, https, mailto, tel or #, or be a relative address")
+      }
     }
     const insert = (node: Node) => {
       const range = current()
@@ -1210,7 +1225,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   // Values come from the page, so only what a CSS value of these properties holds goes into the record.
   const cssValue = (prop: string, value: string) =>
     shownAs(prop, value)
-      .replace(/[^\w#.,%()/ +*-]/g, "")
+      .replace(/[^\w#.,%()/ +*:"'?&=~@-]/g, "")
       .slice(0, 80)
   /** Read on the published page: each property from its computed value there to the value the reviewer set. */
   function styleRecord(el: Element, props: StyleNow) {
@@ -2426,7 +2441,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function changed() {
     redraw()
     fillPanel()
-    env.onChange?.({ rev, undo: done.length > 0, redo: undone.length > 0, selected: selected && nameOf(selected) })
+    env.onChange?.({
+      rev,
+      undo: done.length > 0,
+      redo: undone.length > 0,
+      changed: touched().length,
+      selected: selected && nameOf(selected),
+    })
   }
   function select(el: Element | null, climb?: Element[]) {
     climbed = climb ?? []
@@ -2800,7 +2821,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const onButton = from instanceof HTMLElement && from.tagName === "BUTTON"
     const mod = e.metaKey || e.ctrlKey
     let used = true
-    if (inBar && e.key === "Escape") from.blur()
+    if (e.key === "F6" && !mod && !e.altKey) {
+      const first = bar.hidden ? null : bar.querySelector<HTMLElement>("button:not(:disabled)")
+      if (inBar) {
+        from.blur()
+        env.say?.("Page")
+      } else if (first && selected) {
+        first.focus()
+        env.say?.(`${nameOf(selected)} actions`)
+      } else env.say?.(selected ? "No actions here" : "Nothing selected. Press Enter to select an element")
+    } else if (inBar && e.key === "Escape") from.blur()
     else if (e.key === "Escape" && canvas?.live) endCanvas(false)
     else if (e.key === "Escape" && panelOn && panelOpen && selected && !peers.length && !drag) togglePanel()
     else if (e.key === "Escape") {
@@ -2820,6 +2850,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         e.key === "ArrowLeft" ? -by : e.key === "ArrowRight" ? by : 0,
         e.key === "ArrowUp" ? -by : e.key === "ArrowDown" ? by : 0,
       )
+    } else if (!selected && !mod && e.key === "Enter" && !root.contains(from as Node)) {
+      const focus = doc.activeElement
+      const first = focus && focus !== doc.body && focus !== doc.documentElement && env.isPage(focus) && shown(focus)
+      const el = first ? focus : child(doc.body)
+      if (el) select(el)
+      else used = false
     } else if (mod || !selected) used = false
     else if (e.key.startsWith("Arrow")) {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
@@ -2887,7 +2923,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function placeOf(el: Element) {
     const parent = el.parentElement!
-    const kids = Array.from(parent.children).filter((kid) => env.isPage(kid) && !removed.has(kid))
+    const kids = Array.from(parent.children).filter(
+      (kid) =>
+        env.isPage(kid) &&
+        !removed.has(kid) &&
+        !/^(script|style|template|link|meta|noscript|base|title)$/i.test(kid.localName),
+    )
     const at = kids.indexOf(el)
     return {
       parent,
@@ -2901,12 +2942,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   const pageBox = (el: Element) => {
     const r = el.getBoundingClientRect()
-    return {
-      x: Math.round(r.left + scrollX),
-      y: Math.round(r.top + scrollY),
-      w: Math.round(r.width),
-      h: Math.round(r.height),
-    }
+    // The schema's bound, so a box far down a very long page is still a valid change.
+    const px = (n: number) => Math.max(-1_000_000, Math.min(1_000_000, Math.round(n)))
+    return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
   function changes(): MoveEntry[] {
     finishEdits(true)
@@ -3003,7 +3041,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const change: MoveChange = {
         target: {
           ...ref(src),
-          tag: src.tagName.toLowerCase(),
+          tag: src.tagName
+            .toLowerCase()
+            .replace(/[^\w.:-]/g, "-")
+            .replace(/^[^a-z]/, "x")
+            .slice(0, 41),
           ...(src.id ? { id: one(src.id, 120) } : {}),
           ...(classes.length ? { classes: classes.map((name) => name.slice(0, 64)) } : {}),
           ...(attrs.length ? { attrs } : {}),

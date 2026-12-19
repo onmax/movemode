@@ -91,8 +91,7 @@ export function createDock(
   const history = $<HTMLElement>(".history")
   const confirm = $<HTMLDialogElement>(".confirm")
   let on = false
-  let state: MoveState = { rev: 0, undo: false, redo: false, selected: null }
-  let edits = 0
+  let state: MoveState = { rev: 0, undo: false, redo: false, changed: 0, selected: null }
 
   function set(next: boolean) {
     on = next
@@ -102,11 +101,10 @@ export function createDock(
     history.inert = !on
   }
   function render(next: MoveState) {
-    if (next.rev !== state.rev) edits = tool.changes().length
     state = next
     $("[data-do=undo]").disabled = !state.undo
     $("[data-do=redo]").disabled = !state.redo
-    $("[data-do=reset]").disabled = !edits
+    $("[data-do=reset]").disabled = !next.changed
   }
 
   // Registered before the tool's own listeners, so the dock's keys come first, and keys pressed on its controls reach
@@ -152,7 +150,7 @@ export function createDock(
     const top =
       at === "top" ? (below + confirm.offsetHeight <= view.innerHeight ? below : above) : above >= 8 ? above : below
     confirm.style.top = `${Math.max(8, top)}px`
-    $("[data-do=confirm]").focus()
+    $("[data-do=cancel]").focus()
   }
   confirm.addEventListener("close", () => ($("[data-do=reset]").disabled ? toggle : $("[data-do=reset]")).focus())
 

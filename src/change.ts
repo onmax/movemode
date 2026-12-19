@@ -3,11 +3,11 @@ import * as v from "valibot"
 const line = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/^[^\n\r]*$/))
 
 export const MoveChangeSchema = /* @__PURE__ */ (() => {
-  const px = v.pipe(v.number(), v.integer(), v.minValue(-100_000), v.maxValue(100_000))
+  const px = v.pipe(v.number(), v.integer(), v.minValue(-1_000_000), v.maxValue(1_000_000))
   const count = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_000))
 
-  // A CSS value from the page: no quotes, colons or line breaks, so it can't read as an instruction.
-  const css = v.pipe(v.string(), v.maxLength(80), v.regex(/^[\w#.,%()/ +*-]*$/))
+  // A CSS value from the page: quotes and colons for `url("https://…")` and font names, but no `;`, braces, backslashes or line breaks, so it can't end a declaration.
+  const css = v.pipe(v.string(), v.maxLength(80), v.regex(/^[\w#.,%()/ +*:"'?&=~@-]*$/))
   const Ref = v.object({ selector: line(2000), label: line(200) })
   const Box = v.object({ x: px, y: px, w: px, h: px })
   const Edge = v.picklist(["left", "center", "right", "top", "middle", "bottom"])
@@ -24,7 +24,7 @@ export const MoveChangeSchema = /* @__PURE__ */ (() => {
     v.object({
       target: v.object({
         ...Ref.entries,
-        tag: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,40}$/)),
+        tag: v.pipe(v.string(), v.regex(/^[a-z][\w.:-]{0,40}$/)),
         id: v.optional(line(120)),
         classes: v.optional(v.pipe(v.array(line(64)), v.maxLength(8))),
         attrs: v.optional(
@@ -96,7 +96,7 @@ const between = (place: MovePlace) =>
   [place.after && `after ${name(place.after.label)}`, place.before && `before ${name(place.before.label)}`]
     .filter(Boolean)
     .join(" and ")
-const cssText = (value: string) => value.replace(/[^\w#.,%()/ +*-]/g, "").slice(0, 80)
+const cssText = (value: string) => value.replace(/[^\w#.,%()/ +*:"'?&=~@-]/g, "").slice(0, 80)
 const signed = (n: number, more: string, less: string) => (n ? [`${Math.abs(n)}px ${n < 0 ? less : more}`] : [])
 const EDGES: Record<MoveEdge, string> = {
   left: "left edge",

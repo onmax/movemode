@@ -69,24 +69,25 @@ On a server, validate browser changes with `MoveChangeSchema` from `movemode/cha
 
 ## Gestures
 
-| Gesture                      | Result                                                  |
-| ---------------------------- | ------------------------------------------------------- |
-| Drag onto a line             | Reorder or move into another container                  |
-| Drag to open space           | Place freely and snap to nearby edges and centers       |
-| Shift + drag                 | Lock to one axis, snap at 12px instead of 6px           |
-| Alt + drag                   | Place freely, even over a sibling                       |
-| Ctrl or ⌘ + drag             | Drop inside the element under the pointer               |
-| Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift |
-| Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                       |
-| Tab or Shift + Tab           | Select the next or previous sibling                     |
-| Enter                        | Edit text; on an element without text, select child     |
-| Double-click                 | Edit text where there is text, else select parent       |
-| Shift + Enter                | Select parent                                           |
-| Ctrl or ⌘ + D                | Duplicate                                               |
-| D                            | Turn Design on or off, with the dock                    |
-| S                            | Open or close the style panel                           |
-| Backspace or Delete          | Delete                                                  |
-| Ctrl or ⌘ + Z                | Undo. Add Shift to redo                                 |
+| Gesture                      | Result                                                                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Drag onto a line             | Reorder or move into another container                                                                                  |
+| Drag to open space           | Place freely and snap to nearby edges and centers                                                                       |
+| Shift + drag                 | Lock to one axis, snap at 12px instead of 6px                                                                           |
+| Alt + drag                   | Place freely, even over a sibling                                                                                       |
+| Ctrl or ⌘ + drag             | Drop inside the element under the pointer                                                                               |
+| Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift                                                                 |
+| Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                                                                                       |
+| Tab or Shift + Tab           | Select the next or previous sibling                                                                                     |
+| Enter                        | Edit text; on an element without text, select child. With nothing selected, select the focused element or the first one |
+| F6                           | Move focus between the page and the selected element's bar                                                              |
+| Double-click                 | Edit text where there is text, else select parent                                                                       |
+| Shift + Enter                | Select parent                                                                                                           |
+| Ctrl or ⌘ + D                | Duplicate                                                                                                               |
+| D                            | Turn Design on or off, with the dock                                                                                    |
+| S                            | Open or close the style panel                                                                                           |
+| Backspace or Delete          | Delete                                                                                                                  |
+| Ctrl or ⌘ + Z                | Undo. Add Shift to redo                                                                                                 |
 
 See [Gestures](https://movemode.onmax.me/guide/gestures) for the rest.
 

@@ -23,6 +23,7 @@ Pointer and keyboard controls while Design is on.
 | Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                         |
 | Tab or Shift + Tab           | Select the next or previous sibling                       |
 | Enter                        | Edit text; on an element without text, select its child   |
+| F6                           | Move focus between the page and the element's bar         |
 | Double-click                 | Edit text where there is text, else select the parent     |
 | Shift + Enter                | Select the parent                                         |
 | Ctrl or ⌘ + D                | Duplicate the selection                                   |
@@ -104,6 +105,6 @@ Ctrl or ⌘ + D, or **Duplicate**, puts a copy next to the original as one undo 
 
 ## Keyboard and screen readers
 
-Use Shift + Enter to select a parent container, or Tab to walk the siblings.
+With nothing selected, Enter selects the element that has the focus, or else the first element on the page. Use Shift + Enter to select a parent container, or Tab to walk the siblings. F6 moves the focus from the page into the selected element's bar and back, and says where it went.
 
 Pass a `say` callback that writes to a live region so screen readers announce each step, such as `"Moved to 2 of 3 in div"`.

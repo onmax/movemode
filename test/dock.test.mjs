@@ -143,12 +143,12 @@ test("Undo, Redo and Reset follow the edits, and Reset asks first", async () => 
     await button("Redo").click()
     assert.equal(await order(), "two,one,three")
 
-    // The dialog opens on the page's side of the dock and starts on Reset.
+    // The dialog opens on the page's side of the dock and starts on Cancel, not on the destructive button.
     await button("Reset").click()
     await dialog.waitFor()
     assert.equal(await dialog.getAttribute("role"), "alertdialog")
     assert.equal(await dialog.getByRole("heading").textContent(), "Reset all changes?")
-    assert.equal(await focused(), "confirm")
+    assert.equal(await focused(), "cancel")
     const box = await dialog.boundingBox()
     const group = await history.boundingBox()
     if (at === "bottom") assert.ok(box.y + box.height <= group.y, JSON.stringify({ box, group }))

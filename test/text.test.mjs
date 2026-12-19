@@ -296,3 +296,21 @@ test("while the words are edited the card keeps its bar, with the edit button pr
     assert.equal(after.pressed, "false")
   })
 })
+
+test("a link takes web, mail, phone, fragment and relative addresses, and refuses a script", async () => {
+  await editing(async ({ page, html, select }) => {
+    await select("faster")
+    await page.keyboard.press("Control+k")
+    await page.keyboard.type("java\tscript:alert(1)")
+    await page.keyboard.press("Enter")
+    assert.equal(inner(await html()), inner(BEFORE))
+    for (const href of ["mailto:a@b.test", "tel:+34123", "#top", "/docs/x:y", "next.html"]) {
+      await select("faster")
+      await page.keyboard.press("Control+k")
+      await page.keyboard.type(href)
+      await page.keyboard.press("Enter")
+      assert.equal(inner(await html()), inner(BEFORE).replace("faster", `<a href="${href}">faster</a>`), href)
+      await page.keyboard.press("Control+z")
+    }
+  })
+})

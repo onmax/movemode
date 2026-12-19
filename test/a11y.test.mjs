@@ -86,3 +86,33 @@ test("every control of the bar, the format strip and the style panel has a name"
     assert.deepEqual(unnamed, [])
   })
 })
+
+test("F6 and Enter reach the bar and select an element with the keyboard alone", async () => {
+  await withFrame(async ({ page, read }) => {
+    const said = () =>
+      read(async () => {
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+        return document.querySelector("my-review").shadowRoot.querySelector(".mv-card")?.getAttribute("aria-label")
+      })
+    // Nothing is selected: Enter takes the first element, or the one that has the focus.
+    await read(() => document.querySelector("#c").setAttribute("tabindex", "0"))
+    await page.keyboard.press("Tab")
+    assert.equal(await focused(read), "c")
+    await page.keyboard.press("Enter")
+    assert.equal(await said(), "div#c")
+    await page.keyboard.press("Escape")
+    await read(() => document.activeElement.blur())
+    await page.keyboard.press("Enter")
+    assert.equal(await said(), "div#row")
+
+    // F6 goes from the page to the bar, and back.
+    await page.keyboard.press("F6")
+    const inBar = await focused(read)
+    assert.notEqual(inBar, "page")
+    await page.keyboard.press("Tab")
+    assert.notEqual(await focused(read), "page")
+    await page.keyboard.press("F6")
+    assert.equal(await focused(read), "page")
+    assert.equal(await order(read), "a,b,c")
+  })
+})
