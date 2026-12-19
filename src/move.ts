@@ -1356,6 +1356,186 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       )
     return box
   }
+
+  // A color field's swatch opens the page's palette: the colors its visible elements use, most used first, then the
+  // colors the custom properties on :root hold. It is read when it opens and kept until the page changes.
+  type Swatch = { hex: string; name?: string }
+  let paletteCache: Swatch[] | null = null
+  const paletteWatch = new MutationObserver(() => {
+    paletteCache = null
+    paletteWatch.disconnect()
+  })
+  const seeThrough = (color: string) => color.length === 9 && color.endsWith("00")
+  function readPalette() {
+    if (paletteCache) return paletteCache
+    const raw = new Map<string, number>()
+    const count = (color: string) => raw.set(color, (raw.get(color) ?? 0) + 1)
+    // A page of thousands of elements still opens the palette at once: only its first 1500 are read.
+    const all = doc.body.getElementsByTagName("*")
+    for (let i = 0; i < Math.min(all.length, 1500); i++) {
+      const el = all[i]!
+      if (!env.isPage(el) || !el.checkVisibility({ visibilityProperty: true })) continue
+      const style = getComputedStyle(el)
+      if (ownsText(el)) count(style.color)
+      count(style.backgroundColor)
+      for (const side of SIDES)
+        if (
+          parseFloat(style.getPropertyValue(`border-${side}-width`)) &&
+          style.getPropertyValue(`border-${side}-style`) !== "none"
+        )
+          count(style.getPropertyValue(`border-${side}-color`))
+    }
+    const counts = new Map<string, number>()
+    for (const [color, n] of raw) {
+      const value = hex(color)
+      if (!seeThrough(value)) counts.set(value, (counts.get(value) ?? 0) + n)
+    }
+    const names = new Map<string, string>()
+    const rootStyle = getComputedStyle(doc.documentElement)
+    for (const prop of rootStyle) {
+      const value = prop.startsWith("--") ? rootStyle.getPropertyValue(prop).trim() : ""
+      // A canvas reads only a literal color; a keyword or a var() would come back as the last color it drew.
+      if (!/^(#[\da-f]{3,8}|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\))$/i.test(value)) continue
+      if (!CSS.supports("color", value)) continue
+      const color = hex(value)
+      if (seeThrough(color) || names.has(color)) continue
+      names.set(color, prop)
+      if (!counts.has(color)) counts.set(color, 0)
+    }
+    paletteCache = [...counts]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 24)
+      .map(([color]) => ({ hex: color, name: names.get(color) }))
+    paletteWatch.observe(doc.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    })
+    return paletteCache
+  }
+  const PALETTE_COLUMNS = 8
+  const veil = tag("div", "mv-veil")
+  const palette = tag("div", "mv-palette mv-float", { role: "dialog" })
+  palette.innerHTML =
+    `<div class="mv-swatches" role="group"></div>` +
+    `<p class="mv-see"><i></i><span></span><small></small></p>` +
+    `<label class="mv-other"><input type="color" class="mv-swatch" aria-label="Other color"><span>Other color</span></label>`
+  veil.hidden = palette.hidden = true
+  const swatches = palette.querySelector<HTMLElement>(".mv-swatches")!
+  const see = palette.querySelector<HTMLElement>(".mv-see")!
+  const otherColor = palette.querySelector<HTMLInputElement>(".mv-other input")!
+  panel.append(veil, palette)
+  let paletteOf: { swatch: HTMLInputElement; prop: string; now: string } | null = null
+  // Focus moved by opening the palette shows nothing on the page; a swatch the pointer or the keys reach previews.
+  let quiet = false
+  /** Shows a color under the swatches: its hex, and the custom property it came from. */
+  function seeColor(color: string, name = "") {
+    see.querySelector("i")!.style.background = color
+    see.querySelector("span")!.textContent = color
+    see.querySelector("small")!.textContent = name
+  }
+  function restorePalette() {
+    if (gesture && gesture.prop === paletteOf?.prop) endGesture(false)
+  }
+  function closePalette() {
+    if (!paletteOf) return
+    restorePalette()
+    const { swatch } = paletteOf
+    const inside = palette.contains((palette.getRootNode() as Document | ShadowRoot).activeElement)
+    paletteOf = null
+    veil.hidden = palette.hidden = true
+    swatch.setAttribute("aria-expanded", "false")
+    if (inside) swatch.focus()
+  }
+  function openPalette(swatch: HTMLInputElement, prop: string, name: string, now: string) {
+    endGesture(true)
+    paletteOf = { swatch, prop, now }
+    palette.setAttribute("aria-label", `${name} palette`)
+    swatches.replaceChildren(
+      ...readPalette().map(({ hex: color, name: from }) => {
+        const button = tag("button", "mv-chip", {
+          type: "button",
+          "aria-label": from ? `${color} ${from}` : color,
+          "aria-pressed": String(color === now),
+          title: from ? `${color} ${from}` : color,
+        })
+        button.dataset.color = color
+        if (from) button.dataset.name = from
+        button.style.background = color
+        return button
+      }),
+    )
+    otherColor.value = now.startsWith("#") ? now.slice(0, 7) : "#000000"
+    seeColor(now)
+    veil.hidden = palette.hidden = false
+    swatch.setAttribute("aria-expanded", "true")
+    // Under the swatch, or over it when the screen ends first, and moved back by any offset an ancestor adds.
+    const at = swatch.getBoundingClientRect()
+    const x = Math.max(8, Math.min(at.left - 8, innerWidth - palette.offsetWidth - 8))
+    const below = at.bottom + 6 + palette.offsetHeight <= innerHeight - 8
+    const y = Math.max(8, below ? at.bottom + 6 : at.top - 6 - palette.offsetHeight)
+    palette.style.left = `${x}px`
+    palette.style.top = `${y}px`
+    const off = palette.getBoundingClientRect()
+    palette.style.left = `${2 * x - off.left}px`
+    palette.style.top = `${2 * y - off.top}px`
+    quiet = true
+    ;(
+      swatches.querySelector<HTMLElement>("[aria-pressed=true]") ??
+      swatches.querySelector("button") ??
+      otherColor
+    ).focus()
+    quiet = false
+  }
+  const chipOf = (e: Event) => (e.target instanceof HTMLElement && e.target.matches(".mv-chip") ? e.target : null)
+  function previewChip(e: Event) {
+    const chip = chipOf(e)
+    if (!chip || !paletteOf) return
+    seeColor(chip.dataset.color!, chip.dataset.name)
+    if (!quiet) preview(paletteOf.prop, chip.dataset.color!)
+  }
+  function leaveChips() {
+    if (!paletteOf) return
+    restorePalette()
+    seeColor(paletteOf.now)
+  }
+  swatches.addEventListener("pointerover", previewChip)
+  swatches.addEventListener("pointerleave", leaveChips)
+  swatches.addEventListener("focusin", previewChip)
+  swatches.addEventListener("focusout", (e) => {
+    if (!(e.relatedTarget instanceof Node && swatches.contains(e.relatedTarget))) leaveChips()
+  })
+  swatches.addEventListener("click", (e) => {
+    const chip = chipOf(e)
+    if (!chip || !paletteOf) return
+    apply(paletteOf.prop, chip.dataset.color!)
+    closePalette()
+  })
+  palette.addEventListener("keydown", (e) => {
+    const chip = chipOf(e)
+    const chips = [...swatches.children] as HTMLElement[]
+    const i = chip ? chips.indexOf(chip) : -1
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -PALETTE_COLUMNS, ArrowDown: PALETTE_COLUMNS }[e.key]
+    if (e.key === "Escape") closePalette()
+    else if (by && i >= 0) chips[Math.max(0, Math.min(chips.length - 1, i + by))]!.focus()
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  palette.addEventListener("focusout", (e) => {
+    if (e.relatedTarget instanceof Node && !palette.contains(e.relatedTarget)) closePalette()
+  })
+  veil.addEventListener("pointerdown", (e) => {
+    e.preventDefault()
+    closePalette()
+  })
+  otherColor.addEventListener("input", () => paletteOf && preview(paletteOf.prop, otherColor.value))
+  otherColor.addEventListener("change", () => {
+    if (gesture?.prop === paletteOf?.prop) endGesture(true)
+    closePalette()
+  })
+
   for (const [title, fields] of Object.entries(FIELDS)) {
     const section = panelBody.appendChild(tag("section"))
     section.append(Object.assign(tag("h3"), { textContent: title }))
@@ -1378,9 +1558,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         }
       } else if (kind === "color") {
         const box = fieldBox(row, field)
-        const swatch = tag("input", "mv-swatch", { type: "color", "aria-label": `${name} picker` })
+        const swatch = tag("input", "mv-swatch", {
+          type: "color",
+          "aria-label": `${name} picker`,
+          "aria-haspopup": "dialog",
+          "aria-expanded": "false",
+        })
         const input = textInput(field, prop, name)
         box.append(swatch, input)
+        // The swatch opens the page's palette in place of the browser's picker, which the palette still offers.
+        swatch.addEventListener("click", (e) => {
+          e.preventDefault()
+          if (paletteOf?.swatch === swatch) closePalette()
+          else openPalette(swatch, prop, name, input.dataset.shown ?? "")
+        })
         swatch.addEventListener("input", () => preview(prop, swatch.value))
         for (const type of ["change", "blur"])
           swatch.addEventListener(type, () => gesture?.prop === prop && endGesture(true))
@@ -2779,5 +2970,13 @@ export const MOVE_CSS: string =
   ".mv-tool{all:unset;box-sizing:border-box;display:grid;flex:none;place-items:center;width:28px;height:28px;border-radius:.5rem;color:var(--mv-muted);cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}.mv-in .mv-tool{width:24px;height:24px;margin-right:2px;border-radius:6px}" +
   "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong,inherit)}}.mv-tool[aria-pressed=true]{background:var(--mv-float-pressed,color-mix(in oklab,currentColor 9%,transparent));color:var(--mv-strong,inherit)}" +
   ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
+  // The page's palette, open from a color field's swatch over a veil that takes the click that closes it.
+  ".mv-veil{position:fixed;inset:0}.mv-palette{position:fixed;width:228px;padding:8px}" +
+  ".mv-swatches{display:grid;grid-template-columns:repeat(8,20px);gap:6px}" +
+  ".mv-chip{all:unset;box-sizing:border-box;width:20px;height:20px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--mv-ring);cursor:pointer;transition:scale 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
+  "@media(hover:hover){.mv-chip:hover{scale:1.1}}.mv-chip[aria-pressed=true],.mv-chip:focus-visible{outline:2px solid var(--mv-strong);outline-offset:1px}" +
+  ".mv-see{display:flex;align-items:center;gap:6px;margin:8px 0 0;padding:6px 0 0;box-shadow:inset 0 1px var(--mv-ring);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace}.mv-see i{width:12px;height:12px;border-radius:3px;box-shadow:inset 0 0 0 1px var(--mv-ring)}.mv-see span{color:var(--mv-strong)}.mv-see small{overflow:hidden;color:var(--mv-muted);font:inherit;text-overflow:ellipsis;white-space:nowrap}" +
+  ".mv-other{display:flex;align-items:center;height:28px;margin-top:6px;border-radius:.5rem;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}.mv-other .mv-swatch{margin-left:5px}" +
+  "@media(hover:hover){.mv-other:hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong)}}@media(prefers-reduced-motion:reduce){.mv-chip,.mv-other{transition:none}}" +
   "@media(prefers-reduced-motion:reduce){.mv-tool,.mv-in{transition:none}}" +
   "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh!important;border-radius:12px 12px 0 0}}"
