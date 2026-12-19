@@ -27,7 +27,7 @@ test("keys on a control the host excluded don't act on the selection, and the sa
       [createMoveTool.toString(), createTargets.toString()],
     )
     const current = () =>
-      read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-name [aria-current]")?.textContent)
+      read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-card")?.getAttribute("aria-label"))
     const panelOpen = () =>
       read(() => !document.querySelector("my-review").shadowRoot.querySelector(".mv-panel").hidden)
     await page.mouse.click(A.x, A.y)

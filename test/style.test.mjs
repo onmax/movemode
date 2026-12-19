@@ -51,17 +51,114 @@ test("the panel is folded until the bar's style button opens it, right under the
   })
 })
 
-test("near the bottom of the screen the panel opens over the bar, without covering it", async () => {
-  const html = PAGE.replace("</body>", '<p id="low" style="position:absolute;left:20px;top:560px">Low</p></body>')
+test("the bar and the panel are one card: the bar is its top row and the panel opens under it, without a header", async () => {
   await styling(async ({ read }) => {
-    await read(() => window.tool.select(document.querySelector("#low")))
-    const { bar, panel, gap, across } = await attached(read)
-    assert.ok(gap >= 0 && gap <= 12 && across && panel.bottom <= bar.top, JSON.stringify({ bar, panel }))
-    assert.ok(panel.top >= 0)
+    const card = await read(async () => {
+      await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+      const root = document.querySelector("my-review").shadowRoot
+      const card = root.querySelector(".mv-card")
+      const style = getComputedStyle(card)
+      const box = (s) => root.querySelector(s).getBoundingClientRect().toJSON()
+      return {
+        kids: Array.from(card.children, (el) => el.className),
+        label: card.getAttribute("aria-label"),
+        role: card.getAttribute("role"),
+        border: [style.borderTopWidth, style.borderRadius],
+        bare: [".mv-bar", ".mv-panel"]
+          .map((s) => getComputedStyle(root.querySelector(s)))
+          .map((s) => [s.borderTopWidth, s.backgroundColor]),
+        header: root.querySelectorAll(".mv-panel header").length,
+        box: box(".mv-card"),
+        bar: box(".mv-bar"),
+        panel: box(".mv-panel"),
+      }
+    })
+    assert.deepEqual(card.kids, ["mv-bar", "mv-panel"])
+    assert.deepEqual([card.role, card.label], ["group", "p#p1"])
+    assert.deepEqual(card.border, ["1px", "12px"])
+    assert.deepEqual(card.bare, [
+      ["0px", "rgba(0, 0, 0, 0)"],
+      ["0px", "rgba(0, 0, 0, 0)"],
+    ])
+    assert.equal(card.header, 0)
+    assert.equal(card.bar.top, card.box.top + 1)
+    assert.equal(card.panel.top, card.bar.bottom)
+    assert.equal(card.panel.bottom, card.box.bottom - 1)
+  })
+})
+
+test("the open card sits beside the selection and never covers it, also near the edges of the screen", async () => {
+  const html = PAGE.replace(
+    "</body>",
+    '<p id="low" style="position:absolute;left:20px;top:560px">Low</p><p id="right" style="position:absolute;right:10px;top:300px">Right</p></body>',
+  )
+  await styling(async ({ read }) => {
+    for (const selector of ["#p1", "#a", "#abs", "#low", "#right"]) {
+      await read((s) => window.tool.select(document.querySelector(s)), selector)
+      const [card, el, view] = await read(async (s) => {
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+        const card = document.querySelector("my-review").shadowRoot.querySelector(".mv-card")
+        return [
+          card.getBoundingClientRect().toJSON(),
+          document.querySelector(s).getBoundingClientRect().toJSON(),
+          [innerWidth, innerHeight],
+        ]
+      }, selector)
+      const covers = card.left < el.right && el.left < card.right && card.top < el.bottom && el.top < card.bottom
+      assert.ok(!covers, `${selector} ${JSON.stringify({ card, el })}`)
+      assert.ok(card.left >= 0 && card.top >= 0 && card.right <= view[0] && card.bottom <= view[1], selector)
+    }
   }, html)
 })
 
-test("Escape, the style button and the close button fold the panel", async () => {
+test("the card drags by its empty area, stays where it was put for the next selection, and stays on screen", async () => {
+  await styling(async ({ page, read, changes }) => {
+    const cardBox = () =>
+      read(async () => {
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+        return document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getBoundingClientRect().toJSON()
+      })
+    const before = await cardBox()
+    const bar = await barBox(read)
+    // The bar's empty end, right of its last button.
+    const from = { x: bar.right - 6, y: bar.top + bar.height / 2 }
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x - 100, from.y - 40, { steps: 6 })
+    await page.mouse.up()
+    const moved = await cardBox()
+    assert.deepEqual([moved.left - before.left, moved.top - before.top], [-100, -40])
+    assert.equal(
+      await read(() =>
+        document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getAttribute("aria-label"),
+      ),
+      "p#p1",
+    )
+    await read(() => window.tool.select(document.querySelector("#abs")))
+    const next = await cardBox()
+    assert.deepEqual([next.left, next.top], [moved.left, moved.top], "it stays put for the next selection")
+
+    // Dragged past the edge, it stops inside the viewport.
+    const end = await barBox(read)
+    await page.mouse.move(end.right - 6, end.top + 10)
+    await page.mouse.down()
+    await page.mouse.move(2000, 2000, { steps: 4 })
+    await page.mouse.up()
+    const edge = await cardBox()
+    const view = await read(() => [innerWidth, innerHeight])
+    assert.ok(edge.right <= view[0] && edge.bottom <= view[1] && edge.right > view[0] - 12, JSON.stringify(edge))
+
+    // Dragging it changed nothing on the page.
+    assert.equal((await changes()).length, 0)
+    await read(() => window.tool.select(null))
+    await cardBox()
+    await page.mouse.click(P1.x, P1.y)
+    const placed = await cardBox()
+    assert.ok(placed.left < edge.left, JSON.stringify({ placed, edge }))
+  })
+})
+
+test("Escape and the style button fold the panel", async () => {
   await styling(async ({ page, read }) => {
     const frame = page.frames()[1]
     const button = frame.locator(".mv-bar [data-do=style]")
@@ -73,9 +170,7 @@ test("Escape, the style button and the close button fold the panel", async () =>
     assert.ok(await panelBox(read))
     await button.click()
     assert.equal(await panelBox(read), null)
-    await button.click()
-    await frame.getByRole("button", { name: "Close the style panel" }).click()
-    assert.equal(await panelBox(read), null)
+    assert.equal(await frame.getByRole("button", { name: "Close the style panel" }).count(), 0)
     await button.click()
     await frame.getByRole("group", { name: "Text align" }).getByText("center").focus()
     await page.keyboard.press("Escape")
@@ -296,19 +391,20 @@ test("with panel: false there is no panel or button, and setStyle records the sa
   })
 })
 
-test("on a 390px wide screen the panel is a bottom sheet inside the viewport, clear of the bar", async () => {
+test("on a 390px wide screen the open card is a bottom sheet inside the viewport, with the bar on top", async () => {
   await withFrame(async ({ page, read }) => {
     await page.setViewportSize({ width: 390, height: 600 })
     await page.mouse.click(P1.x, P1.y)
     await page.keyboard.press("s")
-    const box = await panelBox(read)
+    const bar = await barBox(read)
+    const panel = await panelBox(read)
+    const box = await read(() =>
+      document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getBoundingClientRect().toJSON(),
+    )
     const view = await read(() => ({ w: innerWidth, h: innerHeight }))
     assert.deepEqual([box.left, box.right, box.bottom], [0, view.w, view.h])
     assert.ok(box.height <= view.h / 2 + 1)
-    const bar = await read(() =>
-      document.querySelector("my-review").shadowRoot.querySelector(".mv-bar").getBoundingClientRect().toJSON(),
-    )
-    assert.ok(bar.bottom <= box.top, "the panel does not cover the bar")
+    assert.ok(bar.top >= box.top && bar.bottom <= panel.top, "the bar is the sheet's top row")
   })
 })
 
@@ -319,10 +415,11 @@ test("clicks and keys inside the panel do not reach the page or change the selec
       for (const type of ["click", "pointerdown", "keydown"]) document.addEventListener(type, () => window.heard++)
     })
     const current = () =>
-      read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-name [aria-current]").textContent)
+      read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getAttribute("aria-label"))
     const box = await panelBox(read)
-    await page.mouse.click(box.left + 40, box.top + 20)
-    await page.mouse.click(box.left + 120, box.top + 60)
+    // A section heading, and the empty end of its row.
+    await page.mouse.click(box.left + 40, box.top + 16)
+    await page.mouse.click(box.right - 8, box.top + 16)
     await page.frames()[1].getByRole("group", { name: "Text align" }).getByText("center").focus()
     await page.keyboard.press("Backspace")
     await page.keyboard.press("Enter")

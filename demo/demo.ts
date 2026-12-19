@@ -215,17 +215,17 @@ function readout() {
   })
 }
 
-// On a narrow screen the style panel is a sheet at the bottom, so the pill rides above it.
+// On a narrow screen the card with the style panel open is a sheet at the bottom, so the pill rides above it.
 const toolRoot = document.querySelector("move-mode")!.shadowRoot!
 let lifted = 0
 new MutationObserver(() => {
-  const panel = toolRoot.querySelector<HTMLElement>(".mv-panel")
-  const lift = innerWidth < 640 && panel && !panel.hidden ? panel.offsetHeight : 0
+  const card = toolRoot.querySelector<HTMLElement>(".mv-card[data-open]:not([hidden])")
+  const lift = innerWidth < 640 && card ? card.offsetHeight : 0
   if (lift !== lifted) $(".dock").style.setProperty("--lift", `${(lifted = lift)}px`)
 }).observe(toolRoot, {
   subtree: true,
   childList: true,
-  attributeFilter: ["hidden"],
+  attributeFilter: ["hidden", "data-open"],
 })
 
 function setMoving(on: boolean) {

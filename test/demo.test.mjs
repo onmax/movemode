@@ -42,7 +42,7 @@ async function open(width, height = 800, search = "") {
   }
   const current = async () => {
     await page.evaluate(() => new Promise(requestAnimationFrame))
-    return page.locator("move-mode .mv-name [aria-current]").textContent()
+    return page.locator("move-mode .mv-card").getAttribute("aria-label")
   }
   const elements = async () => Number((await demo.locator(".els").textContent()).replaceAll(",", ""))
   const toggle = demo.locator(".pill [data-do=changes]")
@@ -104,12 +104,12 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await page.locator("move-mode .mv-panel").waitFor()
   const covered = {
     heading: await page.locator("h1").boundingBox(),
-    bar: await page.locator("move-mode .mv-bar").boundingBox(),
-    styles: await page.locator("move-mode .mv-panel").boundingBox(),
+    card: await page.locator("move-mode .mv-card").boundingBox(),
   }
   for (const part of await chrome())
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
+  assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
 
   // The parent button selects the element that holds the heading.
   await page.locator("move-mode .mv-bar [data-do=parent]").click()
@@ -129,6 +129,24 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await page.keyboard.press("Enter")
   assert.match(await page.evaluate(() => document.querySelector("h1").innerHTML), /<strong>reports<\/strong>/)
 
+  // Each price with its card open: the card never covers the element it edits.
+  const frames = () =>
+    page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+  // Closed, the card is the bar above the price, so the next price is free to click.
+  await page.keyboard.press("s")
+  for (const nth of [1, 2, 3]) {
+    const at = await box(`.plan:nth-child(${nth}) .price`)
+    await page.mouse.click(at.x + 6, at.y + at.height / 2)
+    assert.equal(await current(), "p.price")
+    await page.keyboard.press("s")
+    await frames()
+    const price = await page.locator(`.plan:nth-child(${nth}) .price`).boundingBox()
+    const card = await page.locator("move-mode .mv-card").boundingBox()
+    assert.ok(!overlap(card, price), `price ${nth} ${JSON.stringify({ card, price })}`)
+    await page.keyboard.press("s")
+    await frames()
+  }
+
   // Duplicate a card.
   const cards = () => page.evaluate(() => document.querySelectorAll(".feature").length)
   const before = await cards()
@@ -145,6 +163,8 @@ test("the page shows the whole stack, keeps its own interface out of the page's 
   await page.keyboard.press("Enter")
   assert.equal(await page.evaluate(() => document.querySelector("#features h2").style.fontSize), "20px")
   assert.equal(await count(), "Changes 3")
+  // Folded again, so the card is only the bar and leaves the stats below free to drag.
+  await styleButton.click()
 
   // Plain pointer moves over the page are timed, with two decimals, on the Rust engine, and so are drags.
   assert.equal(await demo.locator(".engine").textContent(), "Rust")
@@ -305,7 +325,7 @@ test("at 390px the pill, the agent sheet and the style sheet stay inside the vie
   // The style panel is a sheet at the bottom, and the pill rides above it.
   await click("h1")
   await page.keyboard.press("s")
-  const styles = await inside(page.locator("move-mode .mv-panel"))
+  const styles = await inside(page.locator("move-mode .mv-card"))
   assert.deepEqual([styles.x, styles.width, styles.y + styles.height], [0, 390, 800])
   await page.waitForFunction(
     (top) =>

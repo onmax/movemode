@@ -39,7 +39,7 @@ test("Tab and Shift+Tab move through the bar's buttons in the order they show, t
     }
     assert.deepEqual(back, shown.toReversed())
     assert.equal(await order(read), "a,b,c")
-    assert.match(await bar(page).locator(".mv-name").textContent(), /div#a$/)
+    assert.equal(await page.frames()[1].locator("my-review .mv-card").getAttribute("aria-label"), "div#a")
   })
 })
 

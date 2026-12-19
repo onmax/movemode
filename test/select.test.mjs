@@ -19,8 +19,7 @@ const drawn = (read) =>
       return [r.left, r.top, r.width, r.height].map(Math.round)
     }
     return {
-      current: root.querySelector(".mv-name [aria-current]")?.textContent ?? null,
-      crumbs: Array.from(root.querySelectorAll(".mv-name button"), (el) => el.textContent),
+      current: root.querySelector(".mv-card")?.getAttribute("aria-label") ?? null,
       hover: Array.from(root.querySelectorAll(".mv-hover"), (el) => el)
         .filter(shown)
         .map(box),
@@ -36,15 +35,14 @@ const boxOf = (read, selector) =>
     return [r.left, r.top, r.width, r.height].map(Math.round)
   }, selector)
 
-test("the bar names only the selection, and its parent button outlines and selects the parent", async () => {
+test("the card is named for the selection, its bar shows no name, and the parent button outlines and selects the parent", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(A.x, A.y)
     const shown = await drawn(read)
     assert.equal(shown.current, "div#a")
-    assert.deepEqual(shown.crumbs, [])
     assert.equal(
-      await read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-name").textContent),
-      "div#a",
+      await read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-bar").textContent.trim()),
+      "",
     )
 
     const parent = page.frames()[1].locator(".mv-bar [data-do=parent]")
@@ -90,14 +88,14 @@ test("hovering the page names what a click will take", async () => {
   })
 })
 
-test("the bar is a dark pill with 28px buttons and a quiet focus ring", async () => {
+test("the card is a dark pill with 28px buttons and a quiet focus ring", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(A.x, A.y)
     await drawn(read)
     await page.keyboard.press("Shift")
     const look = await read(() => {
       const root = document.querySelector("my-review").shadowRoot
-      const bar = getComputedStyle(root.querySelector(".mv-bar"))
+      const bar = getComputedStyle(root.querySelector(".mv-card"))
       const parent = root.querySelector("[data-do=parent]")
       parent.focus()
       const ring = getComputedStyle(parent)

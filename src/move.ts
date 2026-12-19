@@ -119,19 +119,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const root = make("div", "mv")
   const surface = make("div", "mv-surface")
   const fx = make("div", "mv-fx")
-  const bar = make("div", "mv-bar")
+  // One card for the selection: the bar of actions is its top row, and the style panel opens under it.
+  const card = make("div", "mv-card")
+  card.setAttribute("role", "group")
+  const bar = card.appendChild(make("div", "mv-bar"))
   bar.setAttribute("role", "toolbar")
   bar.setAttribute("aria-label", "Selected element")
   bar.innerHTML =
-    `<span class="mv-name"><span aria-current="location"></span></span><i></i>` +
     `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button><i></i>` +
     `<button type="button" data-do="text" aria-label="Edit text" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
     `<button type="button" data-do="style" aria-label="Style" aria-expanded="false" title="Style (S)" aria-keyshortcuts="S">${icon('<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>')}</button>` +
     `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>')}</button>` +
-    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>')}</button>`
-  root.append(surface, fx, bar)
+    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M4 6h16"/><path d="M18 6v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6"/>')}</button>`
+  root.append(surface, fx, card)
 
   let active = false
   let hovered: Element | null = null
@@ -1215,7 +1217,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   const panelOn = env.panel !== false
-  // The panel folds into the bar's style button, and opens attached to the bar.
+  // The panel folds into the bar's style button, and opens under the bar in the same card.
   let panelOpen = false
   const tag = <K extends keyof HTMLElementTagNameMap>(name: K, className = "", attrs: Record<string, string> = {}) => {
     const node = doc.createElement(name)
@@ -1223,16 +1225,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
     return node
   }
-  const panel = tag("div", "mv-panel mv-float", { role: "group", "aria-label": "Style" })
+  const panel = tag("div", "mv-panel", { role: "group", "aria-label": "Style" })
   panel.hidden = true
-  panel.innerHTML =
-    `<header><b>Style</b><span></span><button type="button" class="mv-tool" aria-label="Close the style panel" title="Close (S)">${icon('<path d="M18 6 6 18M6 6l12 12"/>')}</button></header>` +
-    `<div class="mv-panel-body"></div>`
-  const panelHead = panel.querySelector("header")!
-  const panelName = panelHead.querySelector("span")!
-  const panelBody = panel.querySelector<HTMLElement>(".mv-panel-body")!
+  const panelBody = panel.appendChild(tag("div", "mv-panel-body"))
   const styleButton = bar.querySelector<HTMLElement>("[data-do=style]")!
-  if (panelOn) root.append(panel)
+  if (panelOn) card.append(panel)
   else styleButton.remove()
 
   // A typed number takes the unit the field showed; opacity is a percentage.
@@ -1465,6 +1462,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (styleButton.getAttribute("aria-expanded") !== String(panelOpen))
       styleButton.setAttribute("aria-expanded", String(panelOpen))
     if (panel.hidden !== (!active || !panelOpen || !selected)) panel.hidden = !panel.hidden
+    card.toggleAttribute("data-open", !panel.hidden)
+    if (card.hidden && !panel.hidden) card.hidden = false
     if (panel.hidden) return void (panelFor = null)
     const els = targets()
     if (panelFor?.rev === rev && panelFor.els.length === els.length && panelFor.els.every((el, i) => el === els[i]))
@@ -1480,7 +1479,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (el.hidden === on) el.hidden = !on
     }
     const name = !selected ? "" : peers.length ? `${els.length} elements` : nameOf(selected)
-    if (panelName.textContent !== name) panelName.textContent = name
+    if (card.getAttribute("aria-label") !== name) card.setAttribute("aria-label", name)
     for (const [i, { row }] of controls.entries()) {
       show(row, !!writes[i])
       writes[i]?.()
@@ -1499,12 +1498,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     togglePanel()
     if (!bar.hidden) styleButton.focus()
   }
-  /** Where the bar goes so that the bottom sheet `p` doesn't cover it. */
-  function aboveSheet(p: DOMRect | null, x: number, y: number, h: number): [number, number] {
-    if (!p || y >= p.bottom || y + h <= p.top) return [x, y]
-    return [x, Math.max(4, p.top - h - 8)]
+  /**
+   * Where a card `w` × `h` goes so that it doesn't cover the element at `r`: beside it when the panel is open, above or
+   * below it when the card is only the bar, and where it covers the least when nothing fits.
+   */
+  function cardSpot(r: DOMRect, w: number, h: number, open: boolean): [number, number] {
+    const keep = (x: number, y: number): [number, number] => [
+      Math.max(4, Math.min(innerWidth - w - 4, x)),
+      Math.max(4, Math.min(innerHeight - h - 4, y)),
+    ]
+    const beside = [keep(r.right + 8, r.top), keep(r.left - 8 - w, r.top)]
+    const across = [keep(r.left, r.top - 8 - h), keep(r.left, r.bottom + 8)]
+    const order = open ? [...beside, ...across] : [...across, ...beside]
+    const cover = ([x, y]: [number, number]) =>
+      Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) *
+      Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
+    return order.reduce((best, it) => (cover(it) < cover(best) ? it : best))
   }
-  panelHead.querySelector("button")!.addEventListener("click", foldPanel)
   panel.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) foldPanel()
   })
@@ -1515,7 +1525,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     },
     { passive: false },
   )
-  // Nothing done in the panel reaches the page's own handlers.
+  // Nothing done in the card reaches the page's own handlers.
   for (const type of [
     "pointerdown",
     "pointerup",
@@ -1533,9 +1543,37 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     "paste",
     "wheel",
   ])
-    panel.addEventListener(type, (e) => e.stopPropagation())
+    card.addEventListener(type, (e) => e.stopPropagation())
 
-  const barHere = bar.querySelector<HTMLElement>(".mv-name [aria-current]")!
+  // The card moves by its empty area, as a window does, and not by a button or a field.
+  card.addEventListener(
+    "pointerdown",
+    (e) => {
+      const at = e.target instanceof Element ? e.target : null
+      if (e.button !== 0 || isSheet() || !at || at.closest("button,input,select,label,.mv-in,.mv-seg")) return
+      e.preventDefault()
+      e.stopPropagation()
+      const r = card.getBoundingClientRect()
+      const dx = e.clientX - r.left,
+        dy = e.clientY - r.top
+      card.setPointerCapture(e.pointerId)
+      card.dataset.moving = ""
+      const move = (m: PointerEvent) => {
+        pinned = [m.clientX - dx, m.clientY - dy]
+        redraw()
+      }
+      const end = () => {
+        delete card.dataset.moving
+        card.removeEventListener("pointermove", move)
+        card.removeEventListener("pointerup", end)
+        card.removeEventListener("pointercancel", end)
+      }
+      card.addEventListener("pointermove", move)
+      card.addEventListener("pointerup", end)
+      card.addEventListener("pointercancel", end)
+    },
+    true,
+  )
   const barButtons = bar.querySelectorAll<HTMLButtonElement>("[data-do]")
   // What the bar last showed, so that it is written again only when that changes.
   let barShown: typeof barFor = null
@@ -1574,7 +1612,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (selected && (!selected.isConnected || removed.has(selected))) selected = null
     peers = selected ? peers.filter((el) => el.isConnected && !removed.has(el)) : []
     if (!active) {
-      bar.hidden = true
+      card.hidden = true
       fx.replaceChildren()
       sizes.clear()
       return
@@ -1600,7 +1638,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         el.style.cssText = `left:${Math.max(2, Math.min(innerWidth - tw - 2, x))}px;top:${Math.max(2, Math.min(innerHeight - th - 2, y))}px`
       }
       while (i < kids.length) (kids[i++] as HTMLElement).style.display = "none"
-      bar.hidden = !selected || !!drag || !!editing || !!marquee || peers.length > 0
+      const row = !selected || !!drag || !!editing || !!marquee || peers.length > 0
+      if (bar.hidden !== row) bar.hidden = row
+      // While the bar is away, an open panel stays where it was.
+      if (card.hidden !== (row && panel.hidden)) card.hidden = !card.hidden
     }
     if (marquee) {
       const { box, hits } = marquee
@@ -1644,20 +1685,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       drawTag(nameOf(hovered), r.left, r.top - 20 < 2 ? r.top + 2 : r.top - 20)
     }
     if (glides.size) redraw()
-    if (!selected) return flush()
+    if (!selected) {
+      pinned = null
+      return flush()
+    }
     const r = outline(selected, "mv-sel")
     if (peers.length) {
       drawTag(String(peers.length + 1), r.left, r.top - 22)
-      return flush()
+      const size = cardSize(false)
+      flush()
+      return placeCard(r, size)
     }
     drawCanvas(r)
     const info = barOf(selected)
     const { name } = info
     // Every read comes before the first write, so that the frame lays out once.
-    const p = panel.hidden ? null : panel.getBoundingClientRect()
-    // The panel's height with nothing cut, as a room smaller than the panel last frame may have cut it.
-    const ph = p ? p.height - panelBody.clientHeight + panelBody.scrollHeight : 0
-    if (barShown?.name !== name) Object.assign(barHere, { textContent: name, title: name })
+    const size = cardSize(true)
+    if (barShown?.name !== name) card.setAttribute("aria-label", name)
     if (barShown !== info) {
       barShown = info
       for (const button of barButtons) {
@@ -1667,29 +1711,33 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const axis = info.across ? "x" : "y"
       if (bar.dataset.axis !== axis) bar.dataset.axis = axis
     }
-    bar.hidden = false
-    // A size not measured yet is the one read after a write: the new name in the bar.
-    const [bw, bh] = sizeOf(bar, `b${name}`)
     flush()
-    const top = r.top - bh - 8 > 4 ? r.top - bh - 8 : r.bottom + 8
-    const sheet = innerWidth < 640
-    const [left, at] = aboveSheet(
-      sheet ? p : null,
-      Math.max(4, Math.min(innerWidth - bw - 4, r.left)),
-      Math.max(4, Math.min(innerHeight - bh - 4, top)),
-      bh,
-    )
-    bar.style.cssText = `left:${left}px;top:${at}px`
-    if (p && !sheet) {
-      // The panel hangs under the bar, or over it when there is more room above, and never covers it.
-      const below = innerHeight - (at + bh + 8) - 4,
-        above = at - 8 - 4
-      const room = Math.max(below, above)
-      const h = Math.min(ph, room)
-      const y = below >= ph || below >= above ? at + bh + 8 : at - 8 - h
-      const x = Math.max(4, Math.min(innerWidth - p.width - 4, left))
-      panel.style.cssText = `left:${x}px;top:${y}px;right:auto;max-height:${room}px`
+    placeCard(r, size)
+  }
+  // Where the user dragged the card. It stays there, inside the viewport, until nothing is selected.
+  let pinned: [number, number] | null = null
+  /** The card's size with nothing cut, read before the frame writes, or null when the frame changes what it shows. */
+  function cardSize(withBar: boolean): [number, number] | null {
+    if (card.hidden || bar.hidden === withBar || isSheet()) return null
+    // A max-height from a smaller room last frame may have cut the panel.
+    return [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
+  }
+  const isSheet = () => innerWidth < 640 && !panel.hidden
+  function placeCard(r: DOMRect, size: [number, number] | null) {
+    if (card.hidden) return
+    if (isSheet()) return void (card.style.cssText = "")
+    if (!size) {
+      // Shown this frame: measured where nothing squeezes it.
+      card.style.cssText = ""
+      size = [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
     }
+    const room = innerHeight - 8
+    const w = size[0],
+      h = Math.min(size[1], room)
+    const [x, y] = pinned
+      ? [Math.max(4, Math.min(innerWidth - w - 4, pinned[0])), Math.max(4, Math.min(innerHeight - h - 4, pinned[1]))]
+      : cardSpot(r, w, h, !panel.hidden)
+    card.style.cssText = `left:${x}px;top:${y}px;max-height:${room}px`
   }
   // What the bar shows for the selection: read again only when the selection or the page changes.
   let barFor: {
@@ -2662,7 +2710,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function start() {
     if (active) return
     active = true
-    bar.hidden = true
+    card.hidden = true
     env.layer.append(root)
     addEventListener("keydown", onKey, true)
     addEventListener("keydown", onHold, true)
@@ -2724,9 +2772,11 @@ export const MOVE_CSS: string =
   ".mv-margin.mv-top{box-shadow:inset 0 1px rgb(var(--mv-zone))}.mv-margin.mv-bottom{box-shadow:inset 0 -1px rgb(var(--mv-zone))}.mv-margin.mv-left{box-shadow:inset 1px 0 rgb(var(--mv-zone))}.mv-margin.mv-right{box-shadow:inset -1px 0 rgb(var(--mv-zone))}" +
   ".mv-tag.mv-tag-padding{background:#9850ff}.mv-tag.mv-tag-margin{background:#e0782a}" +
   ".mv-tag{padding:2px 5px;border-radius:4px;background:var(--hi-fill);color:#fff;font:500 10px/14px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:pre;max-width:60vw;overflow:hidden;text-overflow:ellipsis}" +
-  // The bar is a dark pill on any page. Every --mv-* property is optional and falls back to the look below.
+  // The card is a dark pill on any page: the bar is its top row, and the style panel opens under it on the same
+  // surface. Every --mv-* property is optional and falls back to the look below.
   ".mv{color-scheme:var(--mv-scheme,light dark)}" +
-  ".mv-bar{position:fixed;box-sizing:border-box;display:flex;align-items:center;gap:2px;max-width:calc(100vw - 8px);padding:4px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-bar[hidden]{display:none}" +
+  ".mv-card{--mv-ring:var(--mv-pill-ring,rgb(255 255 255/12%));position:fixed;top:0;left:0;box-sizing:border-box;display:flex;flex-direction:column;max-width:calc(100vw - 8px);border:1px solid var(--mv-ring);border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;overflow:hidden;pointer-events:auto;user-select:none}.mv-card[hidden],.mv-card [hidden]{display:none}.mv-card[data-open]{width:240px}.mv-card[data-moving]{cursor:grabbing}" +
+  ".mv-bar{display:flex;flex:none;align-items:center;gap:2px;padding:4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;cursor:grab}" +
   ".mv-bar button,.mv-seg button{all:unset;box-sizing:border-box;position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border-radius:8px;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
   ".mv-bar [data-do]{width:28px;padding:0}.mv-bar button::before{content:'';position:absolute;inset:-5px 0}" +
   "@media(hover:hover){.mv-bar button:not(:disabled,[aria-pressed=true],[aria-expanded=true]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--mv-pill-ink-hover,#fafafa)}}" +
@@ -2734,10 +2784,6 @@ export const MOVE_CSS: string =
   ".mv-bar button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}" +
   ":is(.mv-bar,.mv-seg) button:not(:disabled):active{scale:.96}:is(.mv-bar,.mv-seg) button:disabled{opacity:.5;cursor:default}" +
   ".mv-bar svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.mv-bar[data-axis=x] [data-do=earlier] svg,.mv-bar[data-axis=x] [data-do=later] svg{rotate:-90deg}" +
-  // The selected element's own name.
-  ".mv-name{display:flex;align-items:center;min-width:0;padding:0 2px;font:500 11px/28px ui-monospace,SFMono-Regular,Menlo,monospace}" +
-  ".mv-name>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-  ".mv-name [aria-current]{flex:0 1 auto;max-width:16rem;padding:0 6px;color:var(--mv-pill-ink-hover,#fafafa)}" +
   ".mv-bar i{flex:none;width:4px}" +
   // A floating surface for panels next to the bar. It follows the color scheme: light-dark() reads --mv-scheme.
   ".mv-float{--mv-ring:var(--mv-float-ring,light-dark(rgb(0 0 0/10%),rgb(255 255 255/10%)));box-sizing:border-box;border-radius:12px;background:var(--mv-float-bg,light-dark(#fff,#171717));color:var(--mv-float-ink,light-dark(#404040,#e5e5e5));box-shadow:0 0 0 1px var(--mv-ring),var(--mv-float-shadow,0 4px 6px -1px rgb(0 0 0/10%),0 2px 4px -2px rgb(0 0 0/10%));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto}" +
@@ -2755,10 +2801,8 @@ export const MOVE_CSS: string =
   ".mv-format button[aria-pressed=true]{background:var(--mv-seg-on,light-dark(#171717,#fafafa));color:var(--mv-seg-on-ink,light-dark(#fafafa,#0a0a0a))}.mv-format button:focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   ".mv-format svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}" +
   ".mv-format input{all:unset;box-sizing:border-box;width:18rem;height:28px;padding:0 8px;font:400 12px/28px ui-sans-serif,system-ui,sans-serif}.mv-format[data-link] button,.mv-format:not([data-link]) input{display:none}" +
-  // The style panel hangs from the selection bar, and is a bottom sheet on a narrow screen.
-  ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));--mv-field:var(--mv-float-field,color-mix(in oklab,currentColor 6%,transparent));--mv-chip:var(--mv-float-chip,light-dark(#fff,rgb(255 255 255/14%)));position:fixed;top:12px;right:12px;display:flex;flex-direction:column;width:240px;max-height:calc(100vh - 24px);overflow:hidden;user-select:none}.mv-panel[hidden],.mv-panel [hidden]{display:none}" +
-  ".mv-panel header{display:flex;flex:none;align-items:center;gap:6px;height:44px;padding:0 8px 0 12px;box-shadow:inset 0 -1px var(--mv-ring)}" +
-  ".mv-panel header b{color:var(--mv-strong);font-weight:600}.mv-panel header span{flex:1;min-width:0;overflow:hidden;color:var(--mv-muted);font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;text-overflow:ellipsis;white-space:nowrap}" +
+  // The style panel opens under the bar in the card, and the card is a bottom sheet on a narrow screen.
+  ".mv-panel{--mv-muted:var(--mv-float-muted,light-dark(#737373,#a3a3a3));--mv-strong:var(--mv-float-strong,light-dark(#0a0a0a,#fafafa));--mv-field:var(--mv-float-field,color-mix(in oklab,currentColor 6%,transparent));--mv-chip:var(--mv-float-chip,light-dark(#fff,rgb(255 255 255/14%)));display:flex;flex:1;flex-direction:column;min-height:0;box-shadow:inset 0 1px var(--mv-ring)}" +
   ".mv-panel-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;scrollbar-width:thin}" +
   ".mv-panel section{padding:8px 0 10px}.mv-panel section~section{box-shadow:inset 0 1px var(--mv-ring)}" +
   ".mv-panel h3{margin:0 0 6px;color:var(--mv-strong);font:600 11px/16px ui-sans-serif,system-ui,sans-serif}" +
@@ -2780,4 +2824,4 @@ export const MOVE_CSS: string =
   "@media(hover:hover){.mv-tool:not([aria-pressed=true]):hover{background:var(--mv-float-hover,color-mix(in oklab,currentColor 6%,transparent));color:var(--mv-strong,inherit)}}.mv-tool[aria-pressed=true]{background:var(--mv-float-pressed,color-mix(in oklab,currentColor 9%,transparent));color:var(--mv-strong,inherit)}" +
   ":is(.mv-tool,.mv-swatch):focus-visible{outline:1px solid var(--mv-float-focus,light-dark(rgb(0 0 0/40%),rgb(255 255 255/45%)));outline-offset:-1px}" +
   "@media(prefers-reduced-motion:reduce){.mv-tool,.mv-in{transition:none}}" +
-  "@media(max-width:639px){.mv-panel{inset:auto 0 0!important;width:auto;max-height:50vh!important;border-radius:12px 12px 0 0}}"
+  "@media(max-width:639px){.mv-card[data-open]{inset:auto 0 0!important;width:auto;max-width:none;max-height:50vh!important;border-width:1px 0 0;border-radius:12px 12px 0 0}}"
