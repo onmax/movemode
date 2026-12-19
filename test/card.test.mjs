@@ -33,7 +33,7 @@ test("the three moves hang as a tab tucked under the card, left-aligned, closed 
       const tuck = shown.card.bottom - shown.nav.top,
         visible = shown.nav.bottom - shown.card.bottom
       assert.ok(tuck >= 6 && tuck <= 12, JSON.stringify(shown))
-      assert.ok(visible >= 26 && visible <= 32, JSON.stringify(shown))
+      assert.ok(visible >= 19 && visible <= 24, JSON.stringify(shown))
       assert.ok(shown.nav.left >= shown.card.left - 1 && shown.nav.right <= shown.card.right + 1, JSON.stringify(shown))
       const hit = await read(
         ({ x, y }) => {
