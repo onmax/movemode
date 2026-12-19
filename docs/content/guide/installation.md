@@ -9,11 +9,11 @@ icon: i-lucide-download
 Add `movemode` to a page you control.
 
 ```sh pm
-pnpm add ../movemode
+pnpm add movemode
 ```
 
 - ESM only.
-- Pre-release (`0.x`): `movemode` on npm is still an empty placeholder, so build and link from a local checkout until the first release. The API can still change.
+- Pre-1.0 (`0.x`): the API can still change.
 - `movemode` runs in the browser with no runtime dependencies.
 - `movemode/change` runs on Node 22.12+ without a DOM and depends only on `valibot`.
 
