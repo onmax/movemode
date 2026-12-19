@@ -129,8 +129,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     `<button type="button" data-do="text" aria-label="Edit text" aria-pressed="false" title="Edit text (double-click or Enter)" aria-keyshortcuts="Enter">${icon('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>')}</button>` +
     `<button type="button" data-do="style" aria-label="Style" aria-expanded="false" title="Style (S)" aria-keyshortcuts="S">${icon('<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>')}</button>` +
     `<button type="button" data-do="duplicate" aria-label="Duplicate" title="Duplicate (⌘D)" aria-keyshortcuts="Meta+D Control+D">${icon('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>')}</button>` +
-    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M4 6h16"/><path d="M18 6v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6"/>')}</button>`
-  // The three moves sit in a small round chip right above the card, so the open panel never holds them.
+    `<button type="button" data-do="remove" aria-label="Delete" title="Delete (Backspace)" aria-keyshortcuts="Backspace Delete">${icon('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>')}</button>`
+  // The three moves sit in a tab tucked under the card's bottom edge, so the open panel never holds them.
   const nav = make("div", "mv-nav")
   nav.setAttribute("role", "toolbar")
   nav.setAttribute("aria-label", "Move or select parent")
@@ -138,7 +138,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     `<button type="button" data-do="parent" aria-label="Select the element that holds this one" title="Select parent (Shift Enter or double-click)" aria-keyshortcuts="Shift+Enter">${icon('<path d="M20 20h-7a4 4 0 0 1-4-4V4"/><path d="m14 9-5-5-5 5"/>')}</button>` +
     `<button type="button" data-do="earlier" aria-label="Move earlier" title="Move earlier (arrow keys)" aria-keyshortcuts="ArrowUp ArrowLeft">${icon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}</button>` +
     `<button type="button" data-do="later" aria-label="Move later" title="Move later (arrow keys)" aria-keyshortcuts="ArrowDown ArrowRight">${icon('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>')}</button>`
-  root.append(surface, fx, card, nav)
+  root.append(surface, fx, nav, card)
 
   let active = false
   let hovered: Element | null = null
@@ -1982,6 +1982,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   // Where the open panel goes: up or down from its row, or beside the selection. Chosen when it opens, kept while it fits whole.
   let openDir: { mode: string; above: boolean; el: Element | null } | null = null
+  // The tab under the card: its visible height, and how far its edge tucks beneath the card.
+  const TAB = 28,
+    TUCK = 9
   function placeCard(r: DOMRect, size: [number, number] | null) {
     if (card.hidden) return
     // Closed, the card is placed for the open panel, so that opening Style grows it in place and moves nothing.
@@ -1991,7 +1994,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (isSheet()) {
       card.style.cssText = ""
       const top = card.getBoundingClientRect().top
-      return void (nav.style.cssText = `left:8px;top:${Math.max(0, top - 4 - navH)}px`)
+      nav.toggleAttribute("data-top", true)
+      return void (nav.style.cssText = `left:8px;top:${Math.max(0, top - TAB)}px`)
     }
     if (!size) {
       // Shown this frame: measured where nothing squeezes it.
@@ -1999,7 +2003,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       size = [card.offsetWidth, card.offsetHeight - panelBody.clientHeight + panelBody.scrollHeight]
     }
     // The card never runs past the screen: a panel taller than the room scrolls under the row.
-    const room = innerHeight - 16
+    const room = innerHeight - 16 - TAB
     const open = !panel.hidden || !!full
     const [closedW, closedH] = size
     if (full) size = full
@@ -2017,7 +2021,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       left = false
     if (pinned) {
       x = Math.max(8, Math.min(innerWidth - w - 8, pinned[0]))
-      y = Math.max(8, Math.min(innerHeight - h - 8, pinned[1]))
+      y = Math.max(8, Math.min(innerHeight - h - 8 - TAB, pinned[1]))
       tall = h
       openDir = null
     } else {
@@ -2026,7 +2030,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       else {
         const above = ry + rowH <= r.top + 1
         const roomUp = ry + rowH - 8,
-          roomDown = innerHeight - 8 - ry
+          roomDown = innerHeight - 8 - TAB - ry
         // Whole panel first: grown from the row up or down, else beside the selection; only a panel taller than the
         // screen is cut, and scrolls.
         const enough = (space: number) => space >= Math.min(h, 120)
@@ -2053,7 +2057,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         left = mode === "left" || (mode !== "right" && rx + w > innerWidth - 8)
         if (mode === "right" || mode === "left") {
           x = mode === "right" ? r.right + 8 : r.left - 8 - w
-          y = Math.max(8, Math.min(innerHeight - 8 - h, ry))
+          y = Math.max(8, Math.min(innerHeight - 8 - TAB - h, ry))
           tall = h
         } else {
           up = mode === "up" || mode === "cutUp"
@@ -2072,21 +2076,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       cw = full ? closedW : w,
       ch = full ? closedH : tall
     card.style.cssText = `left:${cx}px;top:${cy}px;max-height:${!full && tall < h ? tall : room}px`
-    // The moves sit right above the card's top edge, on its left side or its right side when it is flipped. Where that
-    // is off screen or covers the selection: under the card, then beside it.
+    // The moves hang as a tab from the card's bottom edge, on its left side or its right side when it is flipped, tucked
+    // TUCK px under the card. With no room below, or when it would cover the selection, it hangs from the top edge.
     const ax = Math.max(0, Math.min(innerWidth - navW, left ? cx + cw - navW : cx))
-    const spots: [number, number][] = [
-      [ax, cy - 4 - navH],
-      [ax, cy + ch + 4],
-      [Math.max(0, Math.min(innerWidth - navW, left ? cx - 4 - navW : cx + cw + 4)), cy],
-    ]
-    const [nx, ny] =
-      spots.find(
-        ([sx, sy]) =>
-          sy >= 0 &&
-          sy + navH <= innerHeight &&
-          !(sy < r.bottom && sy + navH > r.top && sx < r.right && sx + navW > r.left),
-      ) ?? spots[0]!
+    const below: [number, number] = [ax, cy + ch - TUCK],
+      above: [number, number] = [ax, cy - TAB]
+    const inView = ([, sy]: [number, number]) => sy >= 0 && sy + navH <= innerHeight
+    const clear = ([sx, sy]: [number, number], top: boolean) => {
+      const y0 = top ? sy : sy + TUCK,
+        y1 = top ? sy + navH - TUCK : sy + navH
+      return !(y0 < r.bottom && y1 > r.top && sx < r.right && sx + navW > r.left)
+    }
+    const hangTop =
+      !(inView(below) && clear(below, false)) &&
+      ((inView(above) && clear(above, true)) || !inView(below)) &&
+      inView(above)
+    const [nx, ny] = hangTop ? above : below
+    nav.toggleAttribute("data-top", hangTop)
     nav.style.cssText = `left:${nx}px;top:${ny}px`
   }
   // What the bar shows for the selection: read again only when the selection or the page changes.
@@ -3149,7 +3155,7 @@ export const MOVE_CSS: string =
   // surface. Every --mv-* property is optional and falls back to the look below.
   ".mv{color-scheme:var(--mv-scheme,light dark)}" +
   ".mv-card{--mv-ring:var(--mv-pill-ring,rgb(255 255 255/12%));position:fixed;top:0;left:0;box-sizing:border-box;display:flex;flex-direction:column;max-width:calc(100vw - 8px);border:1px solid var(--mv-ring);border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;overflow:hidden;pointer-events:auto;user-select:none}.mv-card[hidden],.mv-card [hidden],.mv-nav[hidden]{display:none}.mv-card[data-open]{width:240px}.mv-card[data-moving]{cursor:grabbing}" +
-  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:9999px;background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;box-shadow:0 1px 2px rgb(0 0 0/12%);backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
+  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:2px;padding:8px 4px 3px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:8px;background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-nav[data-top]{padding:3px 4px 8px}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
   ".mv-bar{display:flex;flex:none;align-items:center;gap:2px;padding:4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;cursor:grab}" +
   ":is(.mv-bar,.mv-nav) button,.mv-seg button{all:unset;box-sizing:border-box;position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border-radius:8px;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
   ":is(.mv-bar,.mv-nav) [data-do]{width:28px;padding:0}:is(.mv-bar,.mv-nav) button::before{content:'';position:absolute;inset:-5px 0}" +
@@ -3168,7 +3174,7 @@ export const MOVE_CSS: string =
   ".mv-label{color:var(--mv-float-muted,light-dark(#737373,#a3a3a3));font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase}" +
   "@media(prefers-reduced-motion:reduce){.mv-seg button{transition:none}}" +
   "@media(prefers-reduced-motion:reduce){:is(.mv-bar,.mv-nav) button{transition:none}}" +
-  ".mv-nav button{min-width:24px;height:24px;padding:0;border-radius:9999px}.mv-nav [data-do]{width:24px}.mv-nav svg{width:13px;height:13px}" +
+  ".mv-nav button{min-width:24px;height:24px;padding:0;border-radius:6px}.mv-nav [data-do]{width:24px}.mv-nav svg{width:13px;height:13px}" +
   ".mv-surface[data-editing]{pointer-events:none}" +
   ".mv-format{position:fixed;display:flex;align-items:center;gap:1px;padding:3px;pointer-events:auto;user-select:none}" +
   ".mv-format button{all:unset;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;font:600 13px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}.mv-format button:disabled{opacity:.3;cursor:default}" +

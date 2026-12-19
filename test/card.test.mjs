@@ -23,18 +23,27 @@ const open = async (page) => {
   await page.frames()[1].locator(".mv-bar [data-do=style]").click()
 }
 
-test("the three moves sit in a round chip right above the card, left-aligned within 2px, closed and open", async () => {
+test("the three moves hang as a tab tucked under the card, left-aligned, closed and open", async () => {
   await withFrame(async ({ page, read }) => {
     await page.mouse.click(40, 15)
     await read(() => window.tool.select(document.querySelector("#p1")))
     const closed = await boxes(read)
     await open(page)
     for (const shown of [closed, await boxes(read)]) {
-      assert.ok(Math.abs(shown.nav.left - shown.card.left) <= 2, JSON.stringify(shown))
-      assert.ok(
-        shown.card.top - shown.nav.bottom >= 3 && shown.card.top - shown.nav.bottom <= 4.5,
-        JSON.stringify(shown),
+      const tuck = shown.card.bottom - shown.nav.top,
+        visible = shown.nav.bottom - shown.card.bottom
+      assert.ok(tuck >= 6 && tuck <= 12, JSON.stringify(shown))
+      assert.ok(visible >= 26 && visible <= 32, JSON.stringify(shown))
+      assert.ok(shown.nav.left >= shown.card.left - 1 && shown.nav.right <= shown.card.right + 1, JSON.stringify(shown))
+      const hit = await read(
+        ({ x, y }) => {
+          const root = document.querySelector("my-review").shadowRoot
+          const top = root.elementFromPoint(x, y)
+          return top?.closest(".mv-card") ? "card" : top?.closest(".mv-nav") ? "nav" : "other"
+        },
+        { x: shown.nav.left + 12, y: shown.card.bottom - 3 },
       )
+      assert.equal(hit, "card", "the card paints above the tab")
     }
     const look = await read(() => {
       const root = document.querySelector("my-review").shadowRoot
@@ -44,15 +53,15 @@ test("the three moves sit in a round chip right above the card, left-aligned wit
         bg: style.backgroundColor,
         border: style.borderTopWidth,
         radius: parseFloat(style.borderTopLeftRadius),
-        height: nav.getBoundingClientRect().height,
         filter: style.filter,
+        shadow: style.boxShadow,
         inside: root.querySelectorAll(".mv-card [data-do=parent]").length,
       }
     })
     assert.notEqual(look.bg, "rgba(0, 0, 0, 0)")
     assert.equal(look.border, "1px")
-    assert.ok(look.radius >= look.height / 2, JSON.stringify(look))
-    assert.equal(look.filter, "none")
+    assert.equal(look.radius, 8)
+    assert.equal(look.shadow, "none")
     assert.equal(look.inside, 0)
   })
 })
