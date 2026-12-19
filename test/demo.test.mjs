@@ -82,7 +82,7 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
   // Only a pressed toggle is drawn filled.
   const filled = await page.evaluate(() =>
     [...document.querySelector("move-mode-dock").shadowRoot.querySelectorAll(".pill button")]
-      .filter((el) => getComputedStyle(el).backgroundColor === "rgb(250, 250, 250)")
+      .filter((el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)")
       .map((el) => `${el.dataset.do}:${el.getAttribute("aria-pressed")}`),
   )
   assert.deepEqual(filled, ["design:true"])
@@ -101,12 +101,27 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
+  // Design is a dark pill, and Undo, Redo and Reset are in the selected element's white tab under it.
+  const looks = (selector) =>
+    [
+      ...(document.querySelector("move-mode-dock") ?? document.querySelector("move-mode")).shadowRoot.querySelectorAll(
+        selector,
+      ),
+    ].map((el) => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, style.borderColor, style.borderRadius, style.color]
+    })
+  const [[mode], [tab]] = [await page.evaluate(looks, ".mode"), await page.evaluate(looks, ".history")]
+  const [[bar], [nav]] = [await site.evaluate(looks, ".mv-card"), await site.evaluate(looks, ".mv-nav")]
+  assert.deepEqual(mode.slice(0, 2), bar.slice(0, 2))
+  assert.deepEqual(tab, nav)
+  assert.equal(tab[0], "rgb(255, 255, 255)")
   // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts
-  // below it and below the history group under it.
+  // below it and below the history tab that comes out from under it.
   const pillBox = await demo.locator(".mode").boundingBox()
   const historyBox = await demo.locator(".history").boundingBox()
   const frame = await page.locator("iframe").boundingBox()
-  assert.ok(pillBox.y <= 16 && historyBox.y >= pillBox.y + pillBox.height, JSON.stringify({ historyBox, pillBox }))
+  assert.ok(pillBox.y <= 16 && historyBox.y === pillBox.y + pillBox.height - 8, JSON.stringify({ historyBox, pillBox }))
   assert.ok(frame.y >= historyBox.y + historyBox.height + 8, JSON.stringify({ frame, historyBox }))
   assert.ok(Math.abs(frame.y + frame.height - (await page.evaluate(() => innerHeight))) <= 1, JSON.stringify(frame))
 
@@ -288,8 +303,17 @@ test("at 390px the pill, the reset dialog and the style sheet stay inside the vi
   await inside(demo.locator(".mode"))
   const pill = await inside(demo.locator(".history"))
   assert.ok(pill.height <= 96, JSON.stringify(pill))
-  for (const button of await demo.locator(".pill button").all())
+  for (const button of await demo.locator(".mode button").all())
     assert.ok((await button.boundingBox()).height >= 28, await button.getAttribute("data-do"))
+  // The tab's buttons are smaller, and catch a tap up to 5px below them too.
+  for (const button of await demo.locator(".history button").all()) {
+    const r = await button.boundingBox()
+    const hit = await page.evaluate(
+      ([x, y]) => document.querySelector("move-mode-dock").shadowRoot.elementFromPoint(x, y)?.dataset.do,
+      [r.x + r.width / 2, r.y + r.height + 4],
+    )
+    assert.equal(hit, await button.getAttribute("data-do"))
+  }
 
   // The style panel is a sheet at the bottom of the page's frame, which starts below the dock.
   await click("h1")
