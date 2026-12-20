@@ -23,6 +23,33 @@ test("a drag reorders an element among its siblings and says where it was", asyn
   })
 })
 
+test("changes reads a row once in each order when two siblings moved", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.press("ArrowRight")
+    await page.mouse.click(C.x, C.y)
+    await page.keyboard.press("ArrowLeft")
+    const { reads, positions } = await read(() => {
+      const row = document.querySelector("#row")
+      const style = window.getComputedStyle
+      let reads = 0
+      window.getComputedStyle = (el, pseudo) => {
+        if (el === row) reads++
+        return style(el, pseudo)
+      }
+      const positions = window.tool
+        .changes()
+        .map(({ change }) => [change.target.selector, change.move.from.index, change.move.to.index])
+      return { reads, positions }
+    })
+    assert.deepEqual(positions, [
+      ["#a", 1, 3],
+      ["#c", 3, 2],
+    ])
+    assert.equal(reads, 2)
+  })
+})
+
 test("a change read while the drop still glides into place has the box of where it lands", async () => {
   await withFrame(
     async ({ drag, read }) => {
