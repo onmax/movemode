@@ -3468,6 +3468,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
       if (act === "parent" || act === "child") hovered = null
       acts[act]!(selected)
+      // The bar hides on the next frame, but the keyboard should return to the page immediately.
+      if (act === "remove") button.blur()
     })
   // The parent or child button under the pointer or the focus outlines the element it selects.
   const point = (e: Event) => {
