@@ -3601,14 +3601,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return `grid, ${style.gridTemplateColumns.split(" ").filter(Boolean).length} columns`
     return style.display.startsWith("table") ? "table" : "block"
   }
-  function placeOf(el: Element) {
-    const parent = el.parentElement!
+  function siblingsOf(parent: Element) {
     const kids = Array.from(parent.children).filter(
       (kid) =>
         env.isPage(kid) &&
         !removed.has(kid) &&
         !/^(script|style|template|link|meta|noscript|base|title)$/i.test(kid.localName),
     )
+    return { kids, layout: layoutOf(parent) }
+  }
+  type Siblings = ReturnType<typeof siblingsOf>
+  function placeOf(el: Element, parents?: Map<Element, Siblings>) {
+    const parent = el.parentElement!
+    let siblings = parents?.get(parent)
+    if (!siblings) {
+      siblings = siblingsOf(parent)
+      parents?.set(parent, siblings)
+    }
+    const { kids, layout } = siblings
     const at = kids.indexOf(el)
     return {
       parent,
@@ -3617,7 +3627,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       of: kids.length,
       after: kids[at - 1],
       before: kids[at + 1],
-      layout: layoutOf(parent),
+      layout,
     }
   }
   const pageBox = (el: Element) => {
@@ -3650,6 +3660,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const gliding = [...glides].map((glide) => [glide, glide.currentTime] as const)
     for (const [glide] of gliding) glide.currentTime = GLIDE
     const at = { x: scrollX, y: scrollY }
+    const parents = new Map<Element, Siblings>()
     const now = new Map(
       els.map((el) => {
         const gone = removed.has(el)
@@ -3659,8 +3670,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           el,
           {
             parent: el.parentElement!,
-            place: did(el, "move") && !gone && !copied ? placeOf(el) : null,
-            copy: copied ? placeOf(el) : null,
+            place: did(el, "move") && !gone && !copied ? placeOf(el, parents) : null,
+            copy: copied ? placeOf(el, parents) : null,
             style: did(el, "style") ? styleNow(el) : null,
             box: gone ? null : pageBox(el),
             text: did(el, "text") ? textOf(el) : "",
@@ -3698,7 +3709,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const is = now.get(el)!
       const twin = twins.get(el)
       const src = source(el)
-      const wasPlace = is.place ? placeOf(src) : null
+      const wasPlace = is.place ? placeOf(src, parents) : null
       const retexted = did(el, "text")
       const wasText = textOf(src, retexted ? 2000 : 200)
       const wasFormat = retexted ? markdownOf(src) : null
@@ -3779,6 +3790,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         : []
     }
     for (const op of done.toReversed()) op.undo()
+    parents.clear()
     try {
       return els.flatMap(record)
     } finally {
