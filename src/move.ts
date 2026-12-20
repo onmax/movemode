@@ -261,12 +261,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const glides = new Set<Animation>()
   const done: Op[] = []
   const undone: Op[] = []
-  const shifts = new Map<Element, Spot & { base: [number, number]; inline: string }>()
+  const shifts = new WeakMap<Element, Spot & { base: [number, number]; inline: string }>()
   // Each deleted element, with its style attribute from before, which undo puts back character for character.
-  const removed = new Map<Element, string | null>()
+  const removed = new WeakMap<Element, string | null>()
   // Each node of a copy, with the published element it copies, the copy that holds it, and the kinds of edit the node
   // it was copied from had then: the copy carries them, and the source has only the published element.
-  const twins = new Map<Element, { of: Element; copy: Element; kinds: Set<Op["kind"]> }>()
+  const twins = new WeakMap<Element, { of: Element; copy: Element; kinds: Set<Op["kind"]> }>()
 
   // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three carry style.
   const styleOf = (el: Element) => (el as HTMLElement).style
@@ -1501,7 +1501,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   // One gesture on a field (focus to Enter or blur, one color-picker session) is one undo step for every element it
   // changed. Undo puts each element's style attribute back as it was, character for character.
   let gesture: { prop: string; els: Element[]; before: (string | null)[] } | null = null
-  const styled = new Map<Element, Set<string>>()
+  const styled = new WeakMap<Element, Set<string>>()
   const targets = () => (selected ? [selected, ...peers] : [])
   function preview(prop: string, value: string, els = targets()) {
     if (gesture && gesture.prop !== prop) endGesture(true)
@@ -3564,6 +3564,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   function historyChanged() {
     rev++
+    lastClick = { el: null, at: 0, from: null }
+    climbed = selected ? climbed.filter((el) => el.isConnected) : []
+    if (!selected?.isConnected) {
+      barFor = barShown = openFor = openDir = edgesFor = null
+      if (!peers.length) selected = null
+    }
     if (!selected || !peers.length) return changed()
     const members = new Set([selected, ...peers])
     choose(
@@ -3813,8 +3819,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     done.length = undone.length = 0
     peers = []
     selected = hovered = null
-    rev++
-    changed()
+    historyChanged()
   }
 
   const onScroll = (e?: Event) => {
