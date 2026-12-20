@@ -3564,6 +3564,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   function historyChanged() {
     rev++
+    if (!selected?.isConnected) {
+      climbed = []
+      lastClick = { el: null, at: 0, from: null }
+      barFor = barShown = openFor = openDir = edgesFor = null
+      if (!peers.length) selected = null
+    }
     if (!selected || !peers.length) return changed()
     const members = new Set([selected, ...peers])
     choose(
@@ -3812,12 +3818,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const op of done.toReversed()) op.undo()
     done.length = undone.length = 0
     peers = []
-    climbed = []
-    lastClick = { el: null, at: 0, from: null }
-    barFor = barShown = openFor = openDir = edgesFor = null
     selected = hovered = null
-    rev++
-    changed()
+    historyChanged()
   }
 
   const onScroll = (e?: Event) => {

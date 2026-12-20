@@ -101,23 +101,40 @@ test("undo, redo and reset put the row back exactly, and a deleted copy leaves n
   })
 })
 
-test("reset releases a copy after its toolbar has been shown", async () => {
-  await withFrame(async ({ page, read }) => {
-    await page.mouse.click(A.x, A.y)
-    await page.keyboard.press("Control+D")
-    await read(() => new Promise(requestAnimationFrame))
-    await read(() => {
-      const copy = document.querySelector("#row > div:not([id])")
-      window.ref = new WeakRef(copy)
-      window.tool.setStyle(copy, "color", "blue")
-      window.tool.reset()
+test.each(["reset", "revert", "replace redo"])(
+  "%s releases a copy after its toolbar has been shown",
+  async (action) => {
+    await withFrame(async ({ page, read }) => {
+      const collect = async () => {
+        await read(() => new Promise(requestAnimationFrame))
+        await page.requestGC()
+        await page.requestGC()
+      }
+      await page.mouse.click(A.x, A.y)
+      await page.keyboard.press("Control+D")
+      await read(() => new Promise(requestAnimationFrame))
+      await read((action) => {
+        const copy = document.querySelector("#row > div:not([id])")
+        window.ref = new WeakRef(copy)
+        if (action === "replace redo") return window.tool.undo()
+        window.tool.setStyle(copy, "color", "blue")
+        if (action === "reset") window.tool.reset()
+        else window.tool.revert(copy)
+      }, action)
+      if (action === "replace redo") {
+        await collect()
+        await read(() => window.tool.redo())
+        assert.ok(await read(() => document.querySelector("#a").nextElementSibling === window.ref.deref()))
+        await read(() => {
+          window.tool.undo()
+          window.tool.setStyle(document.querySelector("#b"), "color", "blue")
+        })
+      }
+      await collect()
+      assert.ok(await read(() => window.ref.deref() === undefined))
     })
-    await read(() => new Promise(requestAnimationFrame))
-    await page.requestGC()
-    await page.requestGC()
-    assert.ok(await read(() => window.ref.deref() === undefined))
-  })
-})
+  },
+)
 
 test("two selected elements are copied in one step, and the bar button copies like the key", async () => {
   await withFrame(async ({ page, changes, ids, read }) => {
