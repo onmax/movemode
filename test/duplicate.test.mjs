@@ -175,6 +175,32 @@ test("two selected elements are copied in one step, and the bar button copies li
   })
 })
 
+test("duplicating two siblings and one paragraph measures each group once and animates both", async () => {
+  await withFrame(
+    async ({ drag, read }) => {
+      await drag({ x: 4, y: 4 }, { x: 314, y: 124 })
+      const [box, paragraph] = await read(() => {
+        const neighbours = ["#c", "#p2"].map((selector) => {
+          const el = document.querySelector(selector)
+          const measure = el.getBoundingClientRect.bind(el)
+          let reads = 0
+          el.getBoundingClientRect = () => {
+            reads++
+            return measure()
+          }
+          return () => ({ reads, gliding: el.getAnimations().length > 0 })
+        })
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        return neighbours.map((result) => result())
+      })
+      assert.ok(box.gliding && paragraph.gliding)
+      assert.equal(box.reads, paragraph.reads)
+    },
+    PAGE,
+    "no-preference",
+  )
+})
+
 test("an edit inside a copy names the element it copies, inside the copy", async () => {
   await withFrame(async ({ page, changes, read }) => {
     await page.mouse.click(P1.x, P1.y)
