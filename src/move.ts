@@ -3655,7 +3655,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         ] as const
       }),
     )
-    for (const op of done.toReversed()) op.undo()
     // The source has no copy, so a copy and its nodes are named by the published elements they copy.
     const source = (el: Element) => twins.get(el)?.of ?? el
     const labels = new Map<Element, string>()
@@ -3676,7 +3675,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       ...(place.before ? { before: ref(place.before) } : {}),
       layout: place.layout,
     })
-    const entries = els.flatMap((el): MoveEntry[] => {
+    const record = (el: Element): MoveEntry[] => {
       const is = now.get(el)!
       const twin = twins.get(el)
       const src = source(el)
@@ -3759,11 +3758,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         change.cloned?.to
         ? [{ change, element: el }]
         : []
-    })
-    for (const op of done) op.redo()
-    scrollTo(at.x, at.y)
-    for (const [glide, time] of gliding) glide.currentTime = time
-    return entries
+    }
+    for (const op of done.toReversed()) op.undo()
+    try {
+      return els.flatMap(record)
+    } finally {
+      for (const op of done) op.redo()
+      scrollTo(at.x, at.y)
+      for (const [glide, time] of gliding) glide.currentTime = time
+    }
   }
   async function published<T>(read: () => Promise<T>) {
     finishEdits(true)
