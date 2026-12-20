@@ -921,8 +921,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const edits = editKinds()
     const rects = new Map<Element, DOMRect>()
     if (!still())
-      for (const el of items)
-        for (const kid of flowChildren(el.parentElement!)) rects.set(kid, kid.getBoundingClientRect())
+      for (const parent of new Set(items.map((el) => el.parentElement!)))
+        for (const kid of flowChildren(parent)) rects.set(kid, kid.getBoundingClientRect())
     const copies: Element[] = []
     together(items, (el) => {
       // SAFETY: a deep clone of an element is an element.
