@@ -331,6 +331,42 @@ test("draw a box from row padding, then drag either member and undo both togethe
   })
 })
 
+for (const action of ["drag", "nudge"]) {
+  test(`a group keeps its spacing on ${action} when moving one member changes a sibling's style`, async () => {
+    await withFrame(async ({ page, drag, read, changes }) => {
+      await read(() => document.querySelector("style").sheet.insertRule("#a[style] + #b { translate: 100px }"))
+      const gap = () =>
+        read(() => {
+          const a = document.querySelector("#a").getBoundingClientRect()
+          const b = document.querySelector("#b").getBoundingClientRect()
+          return b.left - a.right
+        })
+      await drag({ x: 224, y: 76 }, { x: 4, y: 4 })
+      assert.equal(await gap(), 10)
+      if (action === "drag") {
+        await page.mouse.move(A.x, A.y)
+        await page.mouse.down()
+        await page.mouse.move(A.x + 45, A.y + 35)
+        assert.notEqual(await read(() => document.querySelector("#a").style.translate), "")
+        assert.equal(await gap(), 10)
+        await page.mouse.up()
+      } else await page.keyboard.press("ArrowRight")
+      assert.equal(await gap(), 10)
+      assert.equal((await changes()).length, 2)
+      await page.keyboard.press("Control+z")
+      assert.equal(await gap(), 10)
+      assert.deepEqual(await changes(), [])
+      await page.keyboard.press("Control+Shift+z")
+      assert.equal(await gap(), 10)
+      if (action === "nudge") {
+        await page.keyboard.press("ArrowLeft")
+        assert.equal(await gap(), 10)
+        assert.deepEqual(await changes(), [])
+      }
+    })
+  })
+}
+
 test("Shift toggles members, an ancestor replaces its children, and Escape cancels a box", async () => {
   await withFrame(async ({ page, changes, read }) => {
     await page.mouse.click(A.x, A.y)
