@@ -101,6 +101,24 @@ test("undo, redo and reset put the row back exactly, and a deleted copy leaves n
   })
 })
 
+test("reset releases a copy after its toolbar has been shown", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.press("Control+D")
+    await read(() => new Promise(requestAnimationFrame))
+    await read(() => {
+      const copy = document.querySelector("#row > div:not([id])")
+      window.ref = new WeakRef(copy)
+      window.tool.setStyle(copy, "color", "blue")
+      window.tool.reset()
+    })
+    await read(() => new Promise(requestAnimationFrame))
+    await page.requestGC()
+    await page.requestGC()
+    assert.ok(await read(() => window.ref.deref() === undefined))
+  })
+})
+
 test("two selected elements are copied in one step, and the bar button copies like the key", async () => {
   await withFrame(async ({ page, changes, ids, read }) => {
     await page.mouse.click(A.x, A.y)
