@@ -232,7 +232,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let press: { x: number; y: number; el: Element | null; under: Element | null; mouse: boolean } | null = null
   let drag: {
     el: Element
-    others: ReturnType<typeof lift>[]
+    members: ReturnType<typeof dragMember>[]
     free: boolean
     forced: boolean
     deep: boolean
@@ -241,7 +241,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     origin: { x: number; y: number; w: number; h: number }
     opacity: string
     guides: Guide[]
-    base: [number, number]
     startX: number
     startY: number
     x: number
@@ -261,7 +260,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const glides = new Set<Animation>()
   const done: Op[] = []
   const undone: Op[] = []
-  const shifts = new WeakMap<Element, Spot & { base: [number, number]; inline: string }>()
+  const shifts = new WeakMap<Element, Spot & { base: [number, number]; inline: string; hadStyle: boolean }>()
   // Each deleted element, with its style attribute from before, which undo puts back character for character.
   const removed = new WeakMap<Element, string | null>()
   // Each node of a copy, with the published element it copies, the copy that holds it, and the kinds of edit the node
@@ -805,7 +804,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     rev++
     changed()
   }
-  function together(elements: Element[], action: (el: Element) => void) {
+  function together<T>(elements: T[], action: (el: T) => void) {
     batch = Symbol()
     for (const member of elements) action(member)
     batch = undefined
@@ -862,14 +861,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       to = kids[kids.indexOf(el) + by]
     if (to) moveTo(el, { parent, before: by < 0 ? to : to.nextElementSibling }, false)
   }
-  function applyShift(el: Element, spot: Spot) {
+  function applyShift(el: Element, spot: Spot, base?: [number, number]) {
     let shift = shifts.get(el)
-    if (!shift) shifts.set(el, (shift = { ...spot, base: translateOf(el), inline: styleOf(el).translate }))
+    if (!shift) {
+      shift = {
+        ...spot,
+        base: base ?? translateOf(el),
+        inline: styleOf(el).translate,
+        hadStyle: el.hasAttribute("style"),
+      }
+      shifts.set(el, shift)
+    }
     Object.assign(shift, spot)
     const { dx, dy } = spot
     styleOf(el).translate = dx || dy ? `${shift.base[0] + dx}px ${shift.base[1] + dy}px` : shift.inline
+    if (!dx && !dy && !shift.hadStyle && el.getAttribute("style") === "") el.removeAttribute("style")
   }
-  function shiftBy(el: Element, dx: number, dy: number, landed?: { aligned: Guide[]; over: Element | null }) {
+  function shiftBy(
+    el: Element,
+    dx: number,
+    dy: number,
+    base?: [number, number],
+    landed?: { aligned: Guide[]; over: Element | null },
+  ) {
     if (!dx && !dy) return
     const was = shifts.get(el)
     const from: Spot = { dx: was?.dx ?? 0, dy: was?.dy ?? 0, aligned: was?.aligned ?? [], over: was?.over ?? null }
@@ -880,7 +894,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       over: landed ? landed.over : from.over,
     }
     const before = el.getAttribute("style")
-    applyShift(el, to)
+    applyShift(el, to, base)
     const after = el.getAttribute("style")
     commit({
       el,
@@ -3112,22 +3126,21 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dragDx = 0,
     dragDy = 0,
     dragFaded = false
-  // Each lifted element's style attribute from before the drag, put back exactly when it ends.
-  const dragKept: [Element, string | null][] = []
-
-  function lift(el: Element) {
+  function dragMember(el: Element) {
+    return {
+      el,
+      attr: el.getAttribute("style"),
+      base: translateOf(el),
+      isStatic: getComputedStyle(el).position === "static",
+    }
+  }
+  function lift({ el, isStatic }: ReturnType<typeof dragMember>) {
     const style = styleOf(el)
-    dragKept.push([el, el.getAttribute("style")])
-    const base = translateOf(el)
-    const isStatic = getComputedStyle(el).position === "static"
-    const rect = el.getBoundingClientRect()
-    const origin = { x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height }
     style.setProperty("transition", "none", "important")
     style.setProperty("pointer-events", "none", "important")
     style.setProperty("will-change", "translate")
     if (isStatic) style.setProperty("position", "relative")
     style.setProperty("z-index", "2147483000")
-    return { el, base, origin, opacity: style.getPropertyValue("opacity") }
   }
   function beginDrag(el: Element, x: number, y: number) {
     if (el !== selected) peers = []
@@ -3138,9 +3151,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dragDx = dragDy = Number.NaN
     dragFaded = false
     surface.dataset.drag = ""
+    // Lifting one member can change a sibling's computed style.
+    const members = [el, ...peers].map(dragMember)
+    const rect = el.getBoundingClientRect()
     drag = {
-      ...lift(el),
-      others: peers.map(lift),
+      el,
+      members,
+      origin: { x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height },
+      opacity: styleOf(el).getPropertyValue("opacity"),
       free: false,
       forced: false,
       deep: false,
@@ -3155,6 +3173,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       dy: 0,
       slot: null,
     }
+    for (const member of members) lift(member)
     resetDragCache()
     scroller = requestAnimationFrame(autoScroll)
   }
@@ -3200,8 +3219,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (drag.dx !== dragDx || drag.dy !== dragDy) {
       dragDx = drag.dx
       dragDy = drag.dy
-      for (const { el, base } of [drag, ...drag.others])
-        styleOf(el).translate = `${base[0] + drag.dx}px ${base[1] + drag.dy}px`
+      for (const { el, base } of drag.members) styleOf(el).translate = `${base[0] + drag.dx}px ${base[1] + drag.dy}px`
     }
     if (!drag.free !== dragFaded) {
       dragFaded = !drag.free
@@ -3233,13 +3251,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function endDrag(keep: boolean) {
     if (!drag) return
-    const { el, free, slot, dx, dy, guides, others } = drag
+    const { el, free, slot, dx, dy, guides, members } = drag
     cancelAnimationFrame(scroller)
     const left = !(keep && free) && !still() ? el.getBoundingClientRect() : undefined
-    const members = [el, ...others.map((other) => other.el)]
     const over = new Map<Element, Element | null>()
     if (keep && free) {
-      for (const member of members) {
+      for (const { el: member } of members) {
         const rect = member.getBoundingClientRect()
         const x = rect.left + rect.width / 2
         const y = rect.top + rect.height / 2
@@ -3251,17 +3268,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     dragPeers.clear()
     delete surface.dataset.drag
     // Back where it started without a transition, then with the page's own, so that nothing glides back.
-    for (const [member, attr] of dragKept) {
+    for (const { el: member, attr } of members) {
       setAttr(member, attr)
       styleOf(member).setProperty("transition", "none", "important")
     }
     el.getBoundingClientRect()
-    for (const [member, attr] of dragKept) setAttr(member, attr)
-    dragKept.length = 0
-    const place = (member: Element) =>
-      shiftBy(member, dx, dy, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
-    if (keep && free && others.length && (dx || dy)) together(members, place)
-    else if (keep && free) place(el)
+    for (const { el: member, attr } of members) setAttr(member, attr)
+    const place = ({ el: member, base }: ReturnType<typeof dragMember>) =>
+      shiftBy(member, dx, dy, base, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
+    if (keep && free && members.length > 1 && (dx || dy)) together(members, place)
+    else if (keep && free) place(members[0]!)
     else if (keep && slot) moveTo(el, slot, true, left)
     else if (left) settle(new Map([[el, left]]))
     changed()
@@ -3537,8 +3553,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
       const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
       const by = e.shiftKey ? 10 : 1
-      if (peers.length) together([selected, ...peers], (item) => shiftBy(item, dx * by, dy * by))
-      else if (e.altKey || outOfFlow(selected)) shiftBy(selected, dx * by, dy * by)
+      if (peers.length) {
+        const members = [selected, ...peers].map((el) => ({ el, base: shifts.get(el)?.base ?? translateOf(el) }))
+        together(members, ({ el, base }) => shiftBy(el, dx * by, dy * by, base))
+      } else if (e.altKey || outOfFlow(selected)) shiftBy(selected, dx * by, dy * by)
       else step(selected, dx + dy < 0 ? -1 : 1)
     } else if (peers.length) used = false
     else if (e.key === "Enter" && !onButton) {
