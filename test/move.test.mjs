@@ -240,36 +240,6 @@ test("the snap distance sets how hard a placed element is pulled to an edge", as
   )
 })
 
-test("the snap distance sets how hard a placed element is pulled to an edge", async () => {
-  // Without the option the label is pulled 2px right and 1px up onto the paragraph (see the drag above).
-  const to = { x: ABS.x - 88, y: ABS.y - 64 }
-  await withFrame(
-    async ({ drag, changes }) => {
-      await drag(ABS, to)
-      const [change] = await changes()
-      assert.deepEqual([change.shift.dx, change.shift.dy], [-88, -64])
-      assert.equal(change.shift.aligned, undefined)
-    },
-    PAGE,
-    "reduce",
-    0,
-  )
-  await withFrame(
-    async ({ drag, changes }) => {
-      await drag(ABS, to)
-      const [change] = await changes()
-      assert.deepEqual([change.shift.dx, change.shift.dy], [-88, -65])
-      assert.deepEqual(
-        change.shift.aligned.map((guide) => [guide.edge, guide.toEdge]),
-        [["middle", "middle"]],
-      )
-    },
-    PAGE,
-    "reduce",
-    1,
-  )
-})
-
 test("Shift keeps a drag in a straight line and snaps from further away", async () => {
   await withFrame(async ({ page, drag, changes, ids, read }) => {
     // Ten pixels short of the right edge of C (330): out of reach of a plain drag, in reach of a straight one.
