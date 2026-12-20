@@ -905,7 +905,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({ el, kind: "remove", undo: () => hide(el, false), redo: () => hide(el, true) })
     env.say?.(`Deleted ${nameOf(el)}`)
   }
+  function editKinds() {
+    const edits = new Map<Element, Set<Op["kind"]>>()
+    for (const { el, kind } of done) {
+      let kinds = edits.get(el)
+      if (!kinds) {
+        kinds = new Set()
+        edits.set(el, kinds)
+      }
+      kinds.add(kind)
+    }
+    return edits
+  }
   function duplicate(items: Element[]) {
+    const edits = editKinds()
     const rects = new Map<Element, DOMRect>()
     if (!still())
       for (const el of items)
@@ -918,7 +931,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       for (const [i, node] of [copy, ...copy.querySelectorAll("*")].entries()) {
         const source = from[i]!
         const kinds = new Set(twins.get(source)?.kinds)
-        for (const op of done) if (op.el === source && op.kind !== "duplicate") kinds.add(op.kind)
+        for (const kind of edits.get(source) ?? []) if (kind !== "duplicate") kinds.add(kind)
         twins.set(node, { of: twins.get(source)?.of ?? source, copy, kinds })
         const props = styled.get(source)
         if (props) styled.set(node, new Set(props))
@@ -3081,7 +3094,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       rev,
       undo: done.length > 0,
       redo: undone.length > 0,
-      changed: touched().length,
+      changed: new Set(done.map((op) => op.el)).size,
       selected: selected && nameOf(selected),
     })
   }
@@ -3573,7 +3586,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   const undo = () => replay(done, undone, "undo")
   const redo = () => replay(undone, done, "redo")
-  const touched = () => Array.from(new Set(done.map((op) => op.el)))
   function layoutOf(parent: Element) {
     const style = getComputedStyle(parent)
     if (style.display.includes("flex"))
@@ -3609,13 +3621,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function changes(): MoveEntry[] {
     finishEdits(true)
-    const did = (el: Element, kind: Op["kind"]) =>
-      !!twins.get(el)?.kinds.has(kind) || done.some((op) => op.el === el && op.kind === kind)
+    const edits = editKinds()
+    const did = (el: Element, kind: Op["kind"]) => edits.get(el)?.has(kind) || !!twins.get(el)?.kinds.has(kind)
     // A copy also holds what was done inside the element it copies. A deleted copy leaves nothing to make, and neither
     // does what it holds.
     const els = [
       ...new Set(
-        touched().flatMap((el) =>
+        [...edits.keys()].flatMap((el) =>
           twins.get(el)?.copy === el
             ? [el, ...[...el.querySelectorAll("*")].filter((node) => twins.get(node)?.kinds.size || removed.has(node))]
             : [el],
