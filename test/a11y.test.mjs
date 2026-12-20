@@ -70,6 +70,19 @@ test("the bar's duplicate keeps the focus on the bar, and its delete and undo le
   })
 })
 
+test("Delete releases focus before the next frame hides the bar", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await bar(page).locator("[data-do=remove]").focus()
+    const released = await read(() => {
+      const root = document.querySelector("my-review").shadowRoot
+      root.activeElement.click()
+      return document.activeElement === document.body
+    })
+    assert.ok(released)
+  })
+})
+
 test("every control of the bar, the format strip and the style panel has a name", async () => {
   await withFrame(async ({ page, read }) => {
     const count = (selector) =>
