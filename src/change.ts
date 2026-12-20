@@ -51,7 +51,12 @@ export const MoveChangeSchema = /* @__PURE__ */ (() => {
       text: v.optional(v.object({ from: line(2000), to: line(2000) })),
       format: v.optional(v.object({ from: line(2000), to: line(2000) })),
       // The changes are to a copy of the target: `to` is where the copy is, `within` the copy that holds this element.
-      cloned: v.optional(v.object({ to: v.optional(Place), within: v.optional(Ref) })),
+      cloned: v.optional(
+        v.pipe(
+          v.object({ to: v.optional(Place), within: v.optional(Ref) }),
+          v.check((copy) => Boolean(copy.to || copy.within), "A copy needs a destination or a containing copy."),
+        ),
+      ),
       style: v.optional(
         v.pipe(
           v.array(v.object({ prop: v.pipe(v.string(), v.regex(/^[a-z-]{1,40}$/)), from: css, to: css })),
