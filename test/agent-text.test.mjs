@@ -87,7 +87,7 @@ test("setStyle leaves out a property name a change cannot carry, so the schema t
   })
 })
 
-test("the schema refuses a change that changes nothing", async () => {
+test("the schema requires a change and a location for a copy", async () => {
   await withFrame(async ({ changes, read }) => {
     await read(() => window.tool.setStyle(document.querySelector("#a"), "width", "90px"))
     const [change] = await changes()
@@ -97,6 +97,8 @@ test("the schema refuses a change that changes nothing", async () => {
     assert.equal(v.safeParse(MoveChangeSchema, { ...nothing, style: [] }).success, false)
     const within = { cloned: { within: change.target } }
     assert.equal(v.safeParse(MoveChangeSchema, { ...nothing, ...within }).success, false)
+    assert.equal(v.safeParse(MoveChangeSchema, { ...change, ...within }).success, true)
+    assert.equal(v.safeParse(MoveChangeSchema, { ...change, cloned: {} }).success, false)
   })
 })
 
