@@ -101,7 +101,7 @@ test("undo, redo and reset put the row back exactly, and a deleted copy leaves n
   })
 })
 
-test.each(["reset", "revert", "replace redo", "revert from sibling", "revert from parent"])(
+test.each(["reset", "revert", "replace redo", "revert from sibling", "revert from parent", "revert from group"])(
   "%s releases a copy after its toolbar has been shown",
   async (action) => {
     await withFrame(async ({ page, read }) => {
@@ -115,6 +115,12 @@ test.each(["reset", "revert", "replace redo", "revert from sibling", "revert fro
       await read(() => new Promise(requestAnimationFrame))
       if (action === "revert from sibling") await page.mouse.click(C.x, C.y)
       if (action === "revert from parent") await page.keyboard.press("Shift+Enter")
+      if (action === "revert from group") {
+        // Add B and C, then take the copy out of the selection without showing another single-item bar.
+        await page.keyboard.down("Shift")
+        for (const x of [280, 390, 170]) await page.mouse.click(x, A.y)
+        await page.keyboard.up("Shift")
+      }
       await read((action) => {
         const copy = document.querySelector("#row > div:not([id])")
         window.ref = new WeakRef(copy)

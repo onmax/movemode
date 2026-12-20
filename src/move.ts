@@ -3566,10 +3566,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     rev++
     lastClick = { el: null, at: 0, from: null }
     climbed = selected ? climbed.filter((el) => el.isConnected) : []
-    if (!selected?.isConnected) {
-      barFor = barShown = openFor = openDir = edgesFor = null
-      if (!peers.length) selected = null
-    }
+    // A group hides the single-item bar, so it can still refer to a discarded copy.
+    barFor = barShown = openFor = openDir = edgesFor = null
+    if (!selected?.isConnected && !peers.length) selected = null
     if (!selected || !peers.length) return changed()
     const members = new Set([selected, ...peers])
     choose(
