@@ -3564,9 +3564,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 
   function historyChanged() {
     rev++
+    lastClick = { el: null, at: 0, from: null }
+    climbed = selected ? climbed.filter((el) => el.isConnected) : []
     if (!selected?.isConnected) {
-      climbed = []
-      lastClick = { el: null, at: 0, from: null }
       barFor = barShown = openFor = openDir = edgesFor = null
       if (!peers.length) selected = null
     }
