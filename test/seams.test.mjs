@@ -302,3 +302,33 @@ test("changes() twice gives the same entries and leaves the page as it was", asy
     assert.equal(first.length, 3)
   })
 })
+
+test("a host selector error leaves edits in place for another read and undo", async () => {
+  await withFrame(async ({ read, changes }) => {
+    await read((tool) => {
+      window.tool.stop()
+      const host = document.querySelector("my-review")
+      let first = true
+      window.tool = new Function(`return (${tool})`)()({
+        layer: host.shadowRoot.querySelector(".layer"),
+        pathOf(element) {
+          if (first) {
+            first = false
+            throw new Error("host selector unavailable")
+          }
+          return "#" + element.id
+        },
+        labelOf: (element) => element.tagName,
+        isPage: (element) => element !== host,
+      })
+      window.tool.start()
+      window.tool.setStyle(document.querySelector("#a"), "width", "84px")
+    }, createMoveTool.toString())
+    const width = () => read(() => document.querySelector("#a").style.width)
+    await assert.rejects(changes(), /host selector unavailable/)
+    assert.equal(await width(), "84px")
+    assert.equal((await changes()).length, 1)
+    await read(() => window.tool.undo())
+    assert.equal(await width(), "")
+  })
+})
