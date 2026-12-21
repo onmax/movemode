@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
     <div class="mm-copy">
       <slot />
       <div class="mm-row" :class="{ 'mm-demo': demo }">
-        <a data-move href="/playground">{{ copy.playground }}<Icon name="lucide:arrow-right" /></a>
+        <a class="mm-primary" data-move href="/playground">{{ copy.playground }}<Icon name="lucide:arrow-right" /></a>
         <a data-move href="/guide">{{ copy.guide }}</a>
         <div v-if="demo" class="mm-box" aria-hidden="true">
           <i v-for="corner in 4" :key="corner" />
@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
   line-height: 1.35;
   text-decoration: none;
 }
-.mm-row a:first-child {
+.mm-row a.mm-primary {
   color: var(--ui-bg);
   background: var(--ui-text-highlighted);
   border-color: transparent;

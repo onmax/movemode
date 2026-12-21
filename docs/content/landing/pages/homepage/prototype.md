@@ -14,7 +14,7 @@ Switch between Before and After on the playground hero to swap "Start free" and 
 ## Move, reorder, edit, or delete
 
 - **Group move:** Draw a box or Shift-click to drag items together with spacing intact, or nudge with Arrow keys.
-- **Reorder:** Drag onto a drop line or press Arrow keys to move between siblings; hold Alt to place freely.
+- **Reorder:** Drag onto a drop line or press Arrow keys to move between siblings. Hold Option or Alt and drag to duplicate.
 - **Edit text:** Double-click or press Enter to rewrite text in place, and press Escape to cancel.
 - **Delete:** Press Backspace to remove an element from the preview, then undo any change with Ctrl/⌘+Z.
 

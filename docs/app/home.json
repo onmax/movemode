@@ -1,5 +1,5 @@
 {
-  "hint": "Drag to move. Alt-click to duplicate. Ctrl/⌘-click to activate. Ctrl/⌘Z to undo.",
+  "hint": "Drag to move. Option/Alt-drag to duplicate. Ctrl/⌘-click to activate. Ctrl/⌘Z to undo.",
   "playground": "Try the playground",
   "guide": "Read the guide",
   "agent": "Agent prompt",

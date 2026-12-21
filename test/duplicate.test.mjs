@@ -247,3 +247,97 @@ test("an edit inside a copy names the element it copies, inside the copy", async
     assert.equal(await read(() => document.querySelector("#p1").textContent), "One")
   })
 })
+
+test("Option-drag leaves the original in place and preserves position-dependent styles and nested text", async () => {
+  const html = NESTED.replace(
+    "</style>",
+    "#row>div:first-child{background:navy;color:white;border-radius:12px}#a1{font-weight:700;color:gold}</style>",
+  )
+  await withFrame(
+    async ({ page, read, changes }) => {
+      const before = await row(read)
+      const boxes = () =>
+        read(() =>
+          [...document.querySelectorAll("#row>div")].map((el) => {
+            const r = el.getBoundingClientRect()
+            return [r.x, r.y, r.width, r.height]
+          }),
+        )
+      const looks = () =>
+        read(() =>
+          [...document.querySelectorAll("#row>div")].slice(0, 2).map((el) => {
+            const css = getComputedStyle(el)
+            const child = getComputedStyle(el.firstElementChild)
+            return [el.textContent, css.backgroundColor, css.color, css.borderRadius, child.color, child.fontWeight]
+          }),
+        )
+      await page.keyboard.down("Alt")
+      await page.mouse.move(A.x, A.y)
+      await page.mouse.down()
+      await page.mouse.move(110, 240)
+      const preview = await boxes()
+      assert.deepEqual(preview, [
+        [10, 10, 100, 60],
+        [60, 210, 100, 60],
+        [120, 10, 100, 60],
+        [230, 10, 100, 60],
+      ])
+      const [original, copy] = await looks()
+      assert.deepEqual(copy, original)
+      await page.mouse.up()
+      await page.keyboard.up("Alt")
+      const [change] = await changes()
+      valid(change)
+      assert.equal(change.cloned.to.index, 2)
+      assert.deepEqual(change.box.after, { x: 60, y: 210, w: 100, h: 60 })
+      assert.deepEqual(await boxes(), preview)
+      await page.keyboard.press("Meta+z")
+      assert.equal(await row(read), before)
+      await page.keyboard.press("Meta+Shift+z")
+      assert.deepEqual(await boxes(), preview)
+      assert.deepEqual(await looks(), [original, original])
+    },
+    html,
+    "reduce",
+    0,
+  )
+})
+
+test("Option switches a group drag to copies until released, and Escape discards the preview", async () => {
+  await withFrame(
+    async ({ page, read, ids, changes, drag }) => {
+      await page.mouse.click(A.x, A.y)
+      await page.keyboard.down("Shift")
+      await page.mouse.click(C.x, C.y)
+      await page.keyboard.up("Shift")
+      const before = await row(read)
+      await page.mouse.move(A.x, A.y)
+      await page.mouse.down()
+      await page.mouse.move(120, 250)
+      await page.keyboard.down("Alt")
+      assert.deepEqual(await ids("#row > div"), ["a", "", "b", "c", ""])
+      await page.keyboard.up("Alt")
+      assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+      await page.keyboard.down("Alt")
+      await page.keyboard.press("Escape")
+      await page.mouse.up()
+      await page.keyboard.up("Alt")
+      assert.equal(await row(read), before)
+      assert.deepEqual(await changes(), [])
+      await drag(A, { x: 120, y: 250 }, "Alt")
+      const copies = await changes()
+      assert.deepEqual(
+        copies.map((c) => [c.target.selector, c.shift.dx, c.shift.dy]),
+        [
+          ["#a", 60, 210],
+          ["#c", 60, 210],
+        ],
+      )
+      await page.keyboard.press("Meta+z")
+      assert.equal(await row(read), before)
+    },
+    PAGE,
+    "reduce",
+    0,
+  )
+})
