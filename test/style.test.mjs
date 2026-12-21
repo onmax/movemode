@@ -410,7 +410,8 @@ test("clicks and keys inside the panel do not reach the page or change the selec
     })
     const current = () =>
       read(() => document.querySelector("my-review").shadowRoot.querySelector(".mv-card").getAttribute("aria-label"))
-    const box = await panelBox(read)
+    // Opening the panel schedules card placement on the next animation frame.
+    const { panel: box } = await attached(read)
     // A section heading, and the empty end of its row.
     await page.mouse.click(box.left + 40, box.top + 16)
     await page.mouse.click(box.right - 8, box.top + 16)
