@@ -143,43 +143,67 @@ fn check_axis(
 pub fn snap(rects: &[f64], dragged: Bounds, limits: Limits) -> [Option<Guide>; 2] {
     let b = dragged;
     let near_sq = limits.near * limits.near;
+    let max_limit = fmax(limits.hold, limits.reach);
     let mine_x = lines(b.left, b.right);
     let mine_y = lines(b.top, b.bottom);
     let mut best_x: Option<Guide> = None;
     let mut best_y: Option<Guide> = None;
+    let mut x_locked = false;
+    let mut y_locked = false;
 
-    for (to, &[left, top, right, bottom, flags]) in rects.as_chunks::<STRIDE>().0.iter().enumerate() {
-        let flags = flags as u32;
+    for (to, &[left, top, right, bottom, raw_flags]) in rects.as_chunks::<STRIDE>().0.iter().enumerate() {
         let gx = fmax(fmax(left - b.right, 0.0), b.left - right);
         let gy = fmax(fmax(top - b.bottom, 0.0), b.top - bottom);
-        let apart = gx * gx + gy * gy;
-        let limit = if flags & HOLDER != 0 { limits.hold } else { limits.reach };
-        if (flags & HOME == 0 && apart > near_sq) || (gx > limit && gy > limit) {
+        if (x_locked || gx > max_limit) && (y_locked || gy > max_limit) {
             continue;
         }
-        if gx <= limit {
-            check_axis(
-                &mut best_x,
-                to,
-                mine_x,
-                lines(left, right),
-                fmin(b.top, top),
-                fmax(b.bottom, bottom),
-                limit,
-                apart,
-            );
+        let flags = raw_flags as u32;
+        let limit = if flags & HOLDER != 0 { limits.hold } else { limits.reach };
+        if (x_locked || gx > limit) && (y_locked || gy > limit) {
+            continue;
         }
-        if gy <= limit {
-            check_axis(
-                &mut best_y,
-                to,
-                mine_y,
-                lines(top, bottom),
-                fmin(b.left, left),
-                fmax(b.right, right),
-                limit,
-                apart,
-            );
+        let apart = gx * gx + gy * gy;
+        if flags & HOME == 0 && apart > near_sq {
+            continue;
+        }
+        if !x_locked && gx <= limit {
+            let skip = matches!(best_x, Some(lead) if lead.by.abs() <= 0.5 && !(apart < lead.apart));
+            if !skip {
+                check_axis(
+                    &mut best_x,
+                    to,
+                    mine_x,
+                    lines(left, right),
+                    fmin(b.top, top),
+                    fmax(b.bottom, bottom),
+                    limit,
+                    apart,
+                );
+                if matches!(best_x, Some(lead) if lead.by.abs() <= 0.5 && lead.apart == 0.0) {
+                    x_locked = true;
+                }
+            }
+        }
+        if !y_locked && gy <= limit {
+            let skip = matches!(best_y, Some(lead) if lead.by.abs() <= 0.5 && !(apart < lead.apart));
+            if !skip {
+                check_axis(
+                    &mut best_y,
+                    to,
+                    mine_y,
+                    lines(top, bottom),
+                    fmin(b.left, left),
+                    fmax(b.right, right),
+                    limit,
+                    apart,
+                );
+                if matches!(best_y, Some(lead) if lead.by.abs() <= 0.5 && lead.apart == 0.0) {
+                    y_locked = true;
+                }
+            }
+        }
+        if x_locked && y_locked {
+            break;
         }
     }
     [best_x, best_y]
@@ -194,13 +218,6 @@ fn write_guide(guide: Option<Guide>, out: &mut [f64]) {
     for (slot, value) in out.iter_mut().zip(values) {
         *slot = value;
     }
-}
-
-#[inline]
-fn rect_dist_sq(l: f64, t: f64, r: f64, b: f64, x: f64, y: f64) -> f64 {
-    let dx = fmax(fmax(l - x, 0.0), x - r);
-    let dy = fmax(fmax(t - y, 0.0), y - b);
-    dx * dx + dy * dy
 }
 
 #[inline]
@@ -222,7 +239,13 @@ pub fn slot(rects: &[f64], parent: Bounds, x: f64, y: f64, lead_x: f64, lead_y: 
     let mut best: Option<(usize, &[f64; STRIDE])> = None;
     let mut best_sq = f64::INFINITY;
     for (n, chunk) in chunks.iter().enumerate() {
-        let d = rect_dist_sq(chunk[0], chunk[1], chunk[2], chunk[3], x, y);
+        let dx = fmax(fmax(chunk[0] - x, 0.0), x - chunk[2]);
+        let dx_sq = dx * dx;
+        if dx_sq >= best_sq {
+            continue;
+        }
+        let dy = fmax(fmax(chunk[1] - y, 0.0), y - chunk[3]);
+        let d = dx_sq + dy * dy;
         if d < best_sq {
             best_sq = d;
             best = Some((n, chunk));

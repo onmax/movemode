@@ -213,8 +213,6 @@ export async function createEngine(base64: string): Promise<MoveEngine> {
 /** The same kernels in JavaScript: the fallback where WebAssembly cannot load, and the reference it is tested against. */
 export function createJsEngine(): MoveEngine {
   const capacity = 65_536
-  // The leading guide's distance and squared gap on x, then on y, kept at full precision between candidates.
-  const lead = new Float64Array(4)
   const SX = [-1, 1, 1, -1, 0, 1, 0, -1]
   const SY = [-1, -1, 1, 1, -1, 0, 1, 0]
   return {
@@ -240,54 +238,220 @@ export function createJsEngine(): MoveEngine {
     },
     snap(rects, count, left, top, right, bottom, reach, hold, near, out) {
       const n = Math.min(count, capacity)
-      let found = 0
       for (let i = 0; i < 14; i++) out[i] = 0
       out[0] = out[7] = -1
       const nearSq = near * near
-      for (let to = 0; to < n; to++) {
-        const k = to * 5
+      const maxLimit = hold > reach ? hold : reach
+      const midX = (left + right) / 2
+      const midY = (top + bottom) / 2
+      let hasX = false,
+        xLocked = false,
+        xTo = -1,
+        xEdge = 0,
+        xToEdge = 0,
+        xAt = 0,
+        xFrom = 0,
+        xTill = 0,
+        xBy = 0,
+        xAbs = 0,
+        xApart = 0
+      let hasY = false,
+        yLocked = false,
+        yTo = -1,
+        yEdge = 0,
+        yToEdge = 0,
+        yAt = 0,
+        yFrom = 0,
+        yTill = 0,
+        yBy = 0,
+        yAbs = 0,
+        yApart = 0
+      for (let to = 0, k = 0; to < n; to++, k += 5) {
         const l = rects[k]!,
           t = rects[k + 1]!,
           r = rects[k + 2]!,
-          b = rects[k + 3]!,
-          flags = rects[k + 4]!
-        const gx = Math.max(l - right, 0, left - r),
-          gy = Math.max(t - bottom, 0, top - b),
-          apart = gx * gx + gy * gy,
-          limit = flags & 2 ? hold : reach
-        if ((!(flags & 1) && apart > nearSq) || (gx > limit && gy > limit)) continue
-        for (let axis = 0; axis < 2; axis++) {
-          if ((axis ? gy : gx) > limit) continue
-          const start = axis ? top : left,
-            end = axis ? bottom : right,
-            theirStart = axis ? t : l,
-            theirEnd = axis ? b : r
-          for (let i = 0; i < 3; i++) {
-            for (let j = 0; j < 3; j++) {
-              if ((i === 1) !== (j === 1)) continue
-              const at = j === 0 ? theirStart : j === 1 ? (theirStart + theirEnd) / 2 : theirEnd,
-                by = at - (i === 0 ? start : i === 1 ? (start + end) / 2 : end),
-                has = found & (1 << axis),
-                was = Math.abs(lead[axis * 2]!)
-              const closer = !has || Math.abs(by) < was - 0.5
-              const nearer = !!has && Math.abs(Math.abs(by) - was) <= 0.5 && apart < lead[axis * 2 + 1]!
-              if (Math.abs(by) > limit || !(closer || nearer)) continue
-              found |= 1 << axis
-              lead[axis * 2] = by
-              lead[axis * 2 + 1] = apart
-              const o = axis * 7
-              out[o] = to
-              out[o + 1] = i
-              out[o + 2] = j
-              out[o + 3] = at
-              out[o + 4] = axis ? Math.min(left, l) : Math.min(top, t)
-              out[o + 5] = axis ? Math.max(right, r) : Math.max(bottom, b)
-              out[o + 6] = by
-            }
+          b = rects[k + 3]!
+        const gx1 = l - right,
+          gx2 = left - r
+        const gx = gx1 > 0 ? (gx2 > gx1 ? gx2 : gx1) : gx2 > 0 ? gx2 : 0
+        const gy1 = t - bottom,
+          gy2 = top - b
+        const gy = gy1 > 0 ? (gy2 > gy1 ? gy2 : gy1) : gy2 > 0 ? gy2 : 0
+        if ((xLocked || gx > maxLimit) && (yLocked || gy > maxLimit)) continue
+        const flags = rects[k + 4]!
+        const limit = flags & 2 ? hold : reach
+        if ((xLocked || gx > limit) && (yLocked || gy > limit)) continue
+        const apart = gx * gx + gy * gy
+        if (!(flags & 1) && apart > nearSq) continue
+        if (!xLocked && gx <= limit && !(hasX && xAbs <= 0.5 && !(apart < xApart))) {
+          let by = l - left
+          let absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasX || absBy < xAbs - 0.5 || (Math.abs(absBy - xAbs) <= 0.5 && apart < xApart))) {
+            hasX = true
+            xTo = to
+            xEdge = 0
+            xToEdge = 0
+            xAt = l
+            xFrom = top < t ? top : t
+            xTill = bottom > b ? bottom : b
+            xBy = by
+            xAbs = absBy
+            xApart = apart
           }
+          by = r - left
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasX || absBy < xAbs - 0.5 || (Math.abs(absBy - xAbs) <= 0.5 && apart < xApart))) {
+            hasX = true
+            xTo = to
+            xEdge = 0
+            xToEdge = 2
+            xAt = r
+            xFrom = top < t ? top : t
+            xTill = bottom > b ? bottom : b
+            xBy = by
+            xAbs = absBy
+            xApart = apart
+          }
+          const theirMidX = (l + r) / 2
+          by = theirMidX - midX
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasX || absBy < xAbs - 0.5 || (Math.abs(absBy - xAbs) <= 0.5 && apart < xApart))) {
+            hasX = true
+            xTo = to
+            xEdge = 1
+            xToEdge = 1
+            xAt = theirMidX
+            xFrom = top < t ? top : t
+            xTill = bottom > b ? bottom : b
+            xBy = by
+            xAbs = absBy
+            xApart = apart
+          }
+          by = l - right
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasX || absBy < xAbs - 0.5 || (Math.abs(absBy - xAbs) <= 0.5 && apart < xApart))) {
+            hasX = true
+            xTo = to
+            xEdge = 2
+            xToEdge = 0
+            xAt = l
+            xFrom = top < t ? top : t
+            xTill = bottom > b ? bottom : b
+            xBy = by
+            xAbs = absBy
+            xApart = apart
+          }
+          by = r - right
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasX || absBy < xAbs - 0.5 || (Math.abs(absBy - xAbs) <= 0.5 && apart < xApart))) {
+            hasX = true
+            xTo = to
+            xEdge = 2
+            xToEdge = 2
+            xAt = r
+            xFrom = top < t ? top : t
+            xTill = bottom > b ? bottom : b
+            xBy = by
+            xAbs = absBy
+            xApart = apart
+          }
+          if (hasX && xAbs <= 0.5 && xApart === 0) xLocked = true
         }
+        if (!yLocked && gy <= limit && !(hasY && yAbs <= 0.5 && !(apart < yApart))) {
+          let by = t - top
+          let absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasY || absBy < yAbs - 0.5 || (Math.abs(absBy - yAbs) <= 0.5 && apart < yApart))) {
+            hasY = true
+            yTo = to
+            yEdge = 0
+            yToEdge = 0
+            yAt = t
+            yFrom = left < l ? left : l
+            yTill = right > r ? right : r
+            yBy = by
+            yAbs = absBy
+            yApart = apart
+          }
+          by = b - top
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasY || absBy < yAbs - 0.5 || (Math.abs(absBy - yAbs) <= 0.5 && apart < yApart))) {
+            hasY = true
+            yTo = to
+            yEdge = 0
+            yToEdge = 2
+            yAt = b
+            yFrom = left < l ? left : l
+            yTill = right > r ? right : r
+            yBy = by
+            yAbs = absBy
+            yApart = apart
+          }
+          const theirMidY = (t + b) / 2
+          by = theirMidY - midY
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasY || absBy < yAbs - 0.5 || (Math.abs(absBy - yAbs) <= 0.5 && apart < yApart))) {
+            hasY = true
+            yTo = to
+            yEdge = 1
+            yToEdge = 1
+            yAt = theirMidY
+            yFrom = left < l ? left : l
+            yTill = right > r ? right : r
+            yBy = by
+            yAbs = absBy
+            yApart = apart
+          }
+          by = t - bottom
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasY || absBy < yAbs - 0.5 || (Math.abs(absBy - yAbs) <= 0.5 && apart < yApart))) {
+            hasY = true
+            yTo = to
+            yEdge = 2
+            yToEdge = 0
+            yAt = t
+            yFrom = left < l ? left : l
+            yTill = right > r ? right : r
+            yBy = by
+            yAbs = absBy
+            yApart = apart
+          }
+          by = b - bottom
+          absBy = by < 0 ? -by : by
+          if (absBy <= limit && (!hasY || absBy < yAbs - 0.5 || (Math.abs(absBy - yAbs) <= 0.5 && apart < yApart))) {
+            hasY = true
+            yTo = to
+            yEdge = 2
+            yToEdge = 2
+            yAt = b
+            yFrom = left < l ? left : l
+            yTill = right > r ? right : r
+            yBy = by
+            yAbs = absBy
+            yApart = apart
+          }
+          if (hasY && yAbs <= 0.5 && yApart === 0) yLocked = true
+        }
+        if (xLocked && yLocked) break
       }
-      return found
+      if (hasX) {
+        out[0] = xTo
+        out[1] = xEdge
+        out[2] = xToEdge
+        out[3] = xAt
+        out[4] = xFrom
+        out[5] = xTill
+        out[6] = xBy
+      }
+      if (hasY) {
+        out[7] = yTo
+        out[8] = yEdge
+        out[9] = yToEdge
+        out[10] = yAt
+        out[11] = yFrom
+        out[12] = yTill
+        out[13] = yBy
+      }
+      return (hasX ? 1 : 0) | (hasY ? 2 : 0)
     },
     slot(rects, count, pLeft, pTop, pRight, pBottom, x, y, leadX, leadY, flexRow, out) {
       const len = Math.min(count, capacity)
@@ -303,11 +467,16 @@ export function createJsEngine(): MoveEngine {
       }
       let bestIdx = 0
       let bestSq = Infinity
-      for (let n = 0; n < len; n++) {
-        const k = n * 5
-        const dx = Math.max(rects[k]! - x, 0, x - rects[k + 2]!)
-        const dy = Math.max(rects[k + 1]! - y, 0, y - rects[k + 3]!)
-        const d = dx * dx + dy * dy
+      for (let n = 0, k = 0; n < len; n++, k += 5) {
+        const dx1 = rects[k]! - x,
+          dx2 = x - rects[k + 2]!
+        const dx = dx1 > 0 ? (dx2 > dx1 ? dx2 : dx1) : dx2 > 0 ? dx2 : 0
+        const dxSq = dx * dx
+        if (dxSq >= bestSq) continue
+        const dy1 = rects[k + 1]! - y,
+          dy2 = y - rects[k + 3]!
+        const dy = dy1 > 0 ? (dy2 > dy1 ? dy2 : dy1) : dy2 > 0 ? dy2 : 0
+        const d = dxSq + dy * dy
         if (d < bestSq) {
           bestSq = d
           bestIdx = n
