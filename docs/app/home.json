@@ -1,5 +1,5 @@
 {
-  "hint": "Drag a button, draw a selection box from empty space, or Shift-click to toggle.",
+  "hint": "Drag a button to move it. Alt-click to duplicate. Undo with ⌘Z or Ctrl+Z.",
   "playground": "Try the playground",
   "guide": "Read the guide",
   "agent": "Agent prompt",
