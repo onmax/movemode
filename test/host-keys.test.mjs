@@ -20,7 +20,7 @@ test("keys on a control the host excluded don't act on the selection, and the sa
           layer: host.shadowRoot.querySelector(".layer"),
           pathOf: (element) => pathOf(element),
           labelOf,
-          isPage: (element) => element !== host && !element.closest("#host-ui"),
+          isPage: (element) => element !== host && element !== document.body && !element.closest("#host-ui"),
         })
         window.tool.start()
       },
@@ -46,6 +46,10 @@ test("keys on a control the host excluded don't act on the selection, and the sa
     assert.equal(await current(), "div#a")
 
     await read(() => document.activeElement.blur())
+    await page.keyboard.press("Meta+z")
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+    await page.keyboard.press("Meta+Shift+z")
+    assert.deepEqual(await ids("#row > div"), ["b", "a", "c"])
     await page.keyboard.press("Backspace")
     assert.deepEqual(await ids("#row > div:not([style*=none])"), ["b", "c"])
   }, HOSTED)

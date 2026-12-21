@@ -3422,6 +3422,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const rest = items.filter((other) => !other.contains(item) && !item.contains(other))
       return choose(items.includes(item) ? rest : [...rest, item])
     }
+    if (item && e.altKey) return duplicate([item])
     if (item && env.activate?.(item)) return choose([])
     if (item && lastClick.el === item && e.timeStamp - lastClick.at < 400) {
       const from = lastClick.from?.contains(item) ? lastClick.from : item
@@ -3506,7 +3507,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return
     if (from instanceof Node && (panel.contains(from) || palette.contains(from))) return
     // A key on the host's own interface is the host's, even with an element selected.
-    if (from instanceof Element && !root.contains(from) && !env.isPage(from)) return
+    if (from instanceof Element && from !== doc.body && !root.contains(from) && !env.isPage(from)) return
     // In the bar, Tab moves between its buttons and Escape leaves them for the selection on the page.
     const inBar = from instanceof HTMLElement && (bar.contains(from) || nav.contains(from))
     if (inBar && e.key === "Tab") return
