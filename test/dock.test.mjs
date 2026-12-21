@@ -188,3 +188,24 @@ test("Undo, Redo and Reset follow the edits, and Reset asks first", async () => 
     await page.close()
   }
 })
+
+test("light history and navigation tabs keep their ink on hover and keyboard focus", async () => {
+  const { page, design, history } = await open({ dock: true })
+  await page.addStyleTag({ content: "move-mode, move-mode-dock { --mv-nav-bg: white; --mv-nav-ink: #525252 }" })
+  await design.click()
+  await page.mouse.click(20, 20)
+  await page.keyboard.press("ArrowDown")
+  const undo = history.getByRole("button", { name: "Undo" })
+  const parent = page.locator("move-mode .mv-nav [data-do=parent]")
+  for (const button of [undo, parent]) {
+    await button.hover()
+    await page.keyboard.press("Shift")
+    await button.focus()
+    const colors = await button.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return [style.color, style.outlineColor, style.outlineStyle]
+    })
+    assert.deepEqual(colors, ["rgb(82, 82, 82)", "rgb(82, 82, 82)", "solid"])
+  }
+  await page.close()
+})

@@ -18,7 +18,7 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 :host([data-at=top]) .dock{top:calc(12px + var(--mv-dock-offset,0px));bottom:auto}
 .pill{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--mv-pill-ring,rgb(255 255 255/12%));border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));-webkit-backdrop-filter:var(--mv-pill-blur,blur(8px));color:var(--mv-pill-ink,#d4d4d4);font:500 12px/1 ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none;white-space:nowrap}
 .mode{position:relative;z-index:1}
-.history{position:absolute;left:50%;bottom:calc(100% - 8px);translate:-50% 0;gap:0;padding:0 1px 8px;border-color:var(--mv-nav-ring,var(--mv-pill-ring,rgb(255 255 255/12%)));border-radius:8px;background:var(--mv-nav-bg,var(--mv-pill-bg,rgb(17 17 17/92%)));color:var(--mv-nav-ink,var(--mv-pill-ink,#d4d4d4));color-scheme:dark;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;transition:opacity 200ms var(--ease),transform 200ms var(--ease),visibility 200ms}
+.history{position:absolute;left:50%;bottom:calc(100% - 8px);translate:-50% 0;gap:0;padding:0 1px 8px;border-color:var(--mv-nav-ring,var(--mv-pill-ring,rgb(255 255 255/12%)));border-radius:8px;background:var(--mv-nav-bg,var(--mv-pill-bg,rgb(17 17 17/92%)));--_mv-tab-ink:var(--mv-nav-ink);color:var(--_mv-tab-ink,var(--mv-pill-ink,#d4d4d4));color-scheme:dark;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;transition:opacity 200ms var(--ease),transform 200ms var(--ease),visibility 200ms}
 :host([data-at=top]) .history{top:calc(100% - 8px);bottom:auto;padding:8px 1px 0}
 .history[inert]{opacity:0;visibility:hidden;transform:translateY(12px)}
 :host([data-at=top]) .history[inert]{transform:translateY(-12px)}
@@ -27,7 +27,7 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 .pill button:disabled{opacity:.5;cursor:default}
 .pill button:not(:disabled):active{scale:.96}
 .pill button[aria-pressed=true]{background:var(--mv-pill-on,#fafafa);color:var(--mv-pill-on-ink,#0a0a0a)}
-.pill button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}
+.pill button:focus-visible{outline:1px solid var(--_mv-tab-ink,var(--mv-pill-focus,rgb(255 255 255/45%)));outline-offset:-1px}
 .pill button[aria-pressed=true]:focus-visible{outline-color:rgb(0 0 0/45%)}
 .history button{min-width:20px;width:22px;height:20px;border-radius:5px}.history button::before{content:'';position:absolute;inset:-5px 0}.history svg{width:12px;height:12px;stroke-width:2}
 .confirm{position:fixed;left:50%;top:0;margin:0;translate:-50% 0;width:min(300px,100vw - 16px);padding:14px;border:0;color-scheme:dark;color:var(--mv-float-ink,#e5e5e5);background:var(--mv-float-bg,#171717)}
@@ -41,7 +41,7 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 .confirm button:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:2px}
 .confirm button[data-do=confirm]:focus-visible{outline-color:#fafafa}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true]):hover,.confirm button:not([data-do=confirm]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--mv-pill-ink-hover,#fafafa)}}
+@media(hover:hover){.pill button:not(:disabled,[aria-pressed=true]):hover,.confirm button:not([data-do=confirm]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--_mv-tab-ink,var(--mv-pill-ink-hover,#fafafa))}}
 @media(prefers-reduced-motion:reduce){.pill button,.confirm button,.history{transition:none}}
 `
 const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`

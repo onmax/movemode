@@ -141,7 +141,7 @@ test("the card is a dark pill with 28px buttons and a quiet focus ring", async (
     assert.equal(look.radius, "12px")
     assert.ok(look.heights.length === 4 && look.heights.every((height) => height === 28), String(look.heights))
     assert.equal(look.focused, true)
-    assert.deepEqual(look.ring, ["solid", "1px", "rgba(0, 0, 0, 0.45)", "-1px"])
+    assert.deepEqual(look.ring, ["solid", "1px", "rgba(255, 255, 255, 0.45)", "-1px"])
     assert.equal(look.keys, "Shift+Enter")
     assert.equal(look.title, "Select parent (Shift Enter or double-click)")
   })
