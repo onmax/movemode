@@ -135,7 +135,8 @@ type MoveEvents = {
 }
 
 type MoveEnv = MoveEvents & {
-  activate?: (element: Element) => boolean
+  /** Return true if the host handled this click instead of selecting the element. */
+  activate?: (element: Element, event: PointerEvent) => boolean
   layer: HTMLElement
   pathOf: (element: Element) => string
   labelOf: (element: Element) => string

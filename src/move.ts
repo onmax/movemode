@@ -19,8 +19,8 @@ export type MoveEvents = {
   say?: (text: string) => void
 }
 export type MoveEnv = MoveEvents & {
-  /** Handle a plain click on a page control. Return true to keep its normal action instead of selecting it. */
-  activate?: (element: Element) => boolean
+  /** Return true if the host handled this click instead of selecting the element. */
+  activate?: (element: Element, event: PointerEvent) => boolean
   /** An element above the page, styled by `MOVE_CSS`, where the tool draws. */
   layer: HTMLElement
   /** A selector that finds the element again in the published page. */
@@ -3423,7 +3423,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return choose(items.includes(item) ? rest : [...rest, item])
     }
     if (item && e.altKey) return duplicate([item])
-    if (item && env.activate?.(item)) return choose([])
+    if (item && env.activate?.(item, e)) {
+      lastClick.el = null
+      return choose([])
+    }
     if (item && lastClick.el === item && e.timeStamp - lastClick.at < 400) {
       const from = lastClick.from?.contains(item) ? lastClick.from : item
       lastClick = { el: null, at: 0, from: null }
@@ -3941,7 +3944,7 @@ export const MOVE_CSS: string =
   // surface. Every --mv-* property is optional and falls back to the look below.
   ".mv{color-scheme:var(--mv-scheme,light dark)}" +
   ".mv-card{--mv-ring:var(--mv-pill-ring,rgb(255 255 255/12%));position:fixed;top:0;left:0;box-sizing:border-box;display:flex;flex-direction:column;max-width:calc(100vw - 8px);border:1px solid var(--mv-ring);border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;overflow:hidden;pointer-events:auto;user-select:none}.mv-card[hidden],.mv-card [hidden],.mv-nav[hidden]{display:none}.mv-card[data-open]{width:240px}.mv-card[data-moving]{cursor:grabbing}" +
-  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:0;padding:8px 1px 0;border:1px solid var(--mv-nav-ring,rgb(0 0 0/12%));border-radius:8px;background:var(--mv-nav-bg,#fff);color:var(--mv-nav-ink,#525252);color-scheme:light;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-nav[data-top]{padding:0 1px 8px}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
+  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:0;padding:8px 1px 0;border:1px solid var(--mv-nav-ring,var(--mv-pill-ring,rgb(255 255 255/12%)));border-radius:8px;background:var(--mv-nav-bg,var(--mv-pill-bg,rgb(17 17 17/92%)));color:var(--mv-nav-ink,var(--mv-pill-ink,#d4d4d4));color-scheme:dark;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-nav[data-top]{padding:0 1px 8px}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
   ".mv-bar{display:flex;flex:none;align-items:center;gap:2px;padding:4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;cursor:grab}" +
   ":is(.mv-bar,.mv-nav) button,.mv-seg button{all:unset;box-sizing:border-box;position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border-radius:8px;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
   ":is(.mv-bar,.mv-nav) [data-do]{width:28px;padding:0}:is(.mv-bar,.mv-nav) button::before{content:'';position:absolute;inset:-5px 0}" +
@@ -3961,7 +3964,6 @@ export const MOVE_CSS: string =
   "@media(prefers-reduced-motion:reduce){.mv-seg button{transition:none}}" +
   "@media(prefers-reduced-motion:reduce){:is(.mv-bar,.mv-nav) button{transition:none}}" +
   ".mv-nav button{min-width:20px;height:20px;padding:0;border-radius:5px}.mv-nav [data-do]{width:22px}.mv-nav svg{width:12px;height:12px;stroke-width:2}" +
-  "@media(hover:hover){.mv-nav button:not(:disabled):hover{background:rgb(0 0 0/6%);color:#0a0a0a}}.mv-nav button:focus-visible{outline-color:rgb(0 0 0/45%)}" +
   ".mv-surface[data-editing]{pointer-events:none}" +
   ".mv-format{position:fixed;display:flex;align-items:center;gap:1px;padding:3px;pointer-events:auto;user-select:none}" +
   ".mv-format button{all:unset;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;font:600 13px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}.mv-format button:disabled{opacity:.3;cursor:default}" +

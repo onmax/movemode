@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import { createMoveTool, createTargets, MOVE_CSS, type MoveTool } from "../../../../src/index.ts"
 import { formatMoveChange, MOVE_GUIDE } from "../../../../src/change.ts"
+import { createDock, type Dock } from "../../../../src/dock.ts"
 import copy from "../../home.json"
 
 const canvas = ref<HTMLElement>()
@@ -17,6 +18,7 @@ const command = computed(() =>
     : `${manager.value} ${manager.value === "npm" ? "install" : "add"} ../movemode`,
 )
 let tool: MoveTool
+let dock: Dock
 let feedbackTimer: ReturnType<typeof setTimeout>
 
 async function write(value: string, key: string) {
@@ -57,25 +59,33 @@ onMounted(() => {
     pathOf: (el) => pathOf(el),
     labelOf,
     isPage: (el) => canvas.value!.contains(el) && el.matches("[data-move], .mm-copy > h1, .mm-copy > p"),
-    activate(el) {
+    activate(el, event) {
+      if (!event.ctrlKey && !event.metaKey) return false
       const control = el.closest<HTMLElement>("a,button")
       if (!control) return false
       control.click()
       return true
     },
-    onChange({ rev }) {
+    onLeave: () => dock.set(false),
+    say: (text) => dock.say(text),
+    onChange(state) {
+      dock.render(state)
+      const { rev } = state
       if (rev === revision) return
       revision = rev
       edits.value = tool.changes().map((entry) => formatMoveChange(entry.change))
     },
   })
-  tool.start()
+  dock = createDock(tool, shadow, { at: "top" })
+  dock.host.style.setProperty("--mv-dock-offset", "var(--ui-header-height, 3.5rem)")
+  dock.set(true)
   document.addEventListener("focusin", onFocus)
 })
 onBeforeUnmount(() => {
   clearTimeout(feedbackTimer)
   document.removeEventListener("focusin", onFocus)
   tool.stop()
+  dock.remove()
 })
 </script>
 
@@ -124,10 +134,6 @@ onBeforeUnmount(() => {
     <div ref="overlay" class="mm-overlay" />
     <Teleport to="body">
       <div v-if="edits.length" class="mm-dock">
-        <button type="button" :aria-label="copy.undo" :title="copy.undo" @click="tool.undo()">
-          <Icon name="lucide:undo-2" />
-        </button>
-        <button type="button" @click="tool.reset()">{{ copy.reset }}</button>
         <button type="button" @click="write([MOVE_GUIDE, ...edits].join('\n\n'), 'changes')">
           <span>{{ edits.length }}</span>{{ feedback === "changes" ? copy.copied : copy.copyChanges }}
         </button>
@@ -145,7 +151,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   min-height: min(42rem, calc(100svh - 9rem));
-  padding: clamp(2rem, 6vh, 5rem) 1rem 4rem;
+  padding: max(6rem, 6vh) 1rem 4rem;
   --blue: oklch(0.61 0.21 255);
 }
 .mm-canvas::before {

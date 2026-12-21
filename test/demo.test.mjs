@@ -101,7 +101,7 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
     for (const [name, r] of Object.entries(covered))
       assert.ok(!overlap(part, r), `${name} ${JSON.stringify({ part, r })}`)
   assert.ok(!overlap(covered.card, covered.heading), "the open card does not cover the heading")
-  // Design is a dark pill, and Undo, Redo and Reset are in the selected element's white tab under it.
+  // Both tabs use the same dark surface and text as the Design pill.
   const looks = (selector) =>
     [
       ...(document.querySelector("move-mode-dock") ?? document.querySelector("move-mode")).shadowRoot.querySelectorAll(
@@ -115,7 +115,9 @@ test("the page shows the whole stack and keeps the dock, with only Design, Undo,
   const [[bar], [nav]] = [await site.evaluate(looks, ".mv-card"), await site.evaluate(looks, ".mv-nav")]
   assert.deepEqual(mode.slice(0, 2), bar.slice(0, 2))
   assert.deepEqual(tab, nav)
-  assert.equal(tab[0], "rgb(255, 255, 255)")
+  assert.equal(tab[0], "rgba(17, 17, 17, 0.92)")
+  assert.deepEqual(tab.slice(0, 2), mode.slice(0, 2))
+  assert.equal(tab[3], mode[3])
   // The pill is at the top, clear of a host's bar along the bottom, and the page's frame, with all of the tool, starts
   // below it and below the history tab that comes out from under it.
   const pillBox = await demo.locator(".mode").boundingBox()
