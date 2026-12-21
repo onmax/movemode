@@ -236,6 +236,7 @@ test("a double-click into the words draws one outline round them, and the page k
     await page.mouse.dblclick(P1.x, P1.y)
     assert.equal(await read(() => document.activeElement?.id), "p1")
     assert.equal(await ring(), "none")
+    await page.frameLocator("iframe").locator("my-review .mv-editing").first().waitFor({ state: "attached" })
     assert.equal(
       await read(() => document.querySelector("my-review").shadowRoot.querySelectorAll(".mv-editing").length),
       1,
