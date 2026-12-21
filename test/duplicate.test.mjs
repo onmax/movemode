@@ -10,12 +10,16 @@ const B = { x: 170, y: 40 }
 const row = (read) => read(() => document.querySelector("#row").outerHTML)
 const valid = (change) => assert.ok(v.safeParse(MoveChangeSchema, change).success, JSON.stringify(change))
 
-test("Alt-click duplicates the clicked element in one undo step", async () => {
+test("Option-click selects without duplicating and Command+D copies the new selection", async () => {
   await withFrame(async ({ page, changes, ids }) => {
     await page.mouse.click(A.x, A.y)
     await page.keyboard.down("Alt")
     await page.mouse.click(C.x, C.y)
     await page.keyboard.up("Alt")
+    assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+    assert.deepEqual(await changes(), [])
+
+    await page.keyboard.press("Meta+d")
     assert.deepEqual(await ids("#row > div"), ["a", "b", "c", ""])
     const [copy] = await changes()
     assert.equal(copy.target.selector, "#c")

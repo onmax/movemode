@@ -3494,7 +3494,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const rest = items.filter((other) => !other.contains(item) && !item.contains(other))
       return choose(items.includes(item) ? rest : [...rest, item])
     }
-    if (item && e.altKey) return duplicate([item])
     if (item && env.activate?.(item, e)) {
       lastClick.el = null
       return choose([])
