@@ -188,10 +188,10 @@ test("a drop in open space places the element freely, and one beside a sibling r
   })
 })
 
-test("a free drop outside its container names what it sits over", async () => {
+test("a copy dragged outside its container names what it sits over", async () => {
   await withFrame(async ({ drag, changes, ids }) => {
     await drag(A, P1, "Alt")
-    assert.deepEqual(await ids("#row > div"), ["a", "b", "c"])
+    assert.deepEqual(await ids("#row > div"), ["a", "", "b", "c"])
     const [change] = await changes()
     assert.deepEqual([change.shift.dx, change.shift.dy, change.shift.over.selector], [100, 65, "#p1"])
     assert.ok(v.safeParse(MoveChangeSchema, change).success)

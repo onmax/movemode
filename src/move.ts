@@ -19,8 +19,8 @@ export type MoveEvents = {
   say?: (text: string) => void
 }
 export type MoveEnv = MoveEvents & {
-  /** Handle a plain click on a page control. Return true to keep its normal action instead of selecting it. */
-  activate?: (element: Element) => boolean
+  /** Return true if the host handled this click instead of selecting the element. */
+  activate?: (element: Element, event: PointerEvent) => boolean
   /** An element above the page, styled by `MOVE_CSS`, where the tool draws. */
   layer: HTMLElement
   /** A selector that finds the element again in the published page. */
@@ -235,6 +235,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     members: ReturnType<typeof dragMember>[]
     free: boolean
     forced: boolean
+    copying: boolean
     deep: boolean
     straight: boolean
     line: "x" | "y" | null
@@ -931,6 +932,58 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     return edits
   }
+  function copyOf(el: Element, edits: ReturnType<typeof editKinds>, floating = false) {
+    // SAFETY: a deep clone of an element is an element.
+    const copy = el.cloneNode(true) as Element
+    const from = [el, ...el.querySelectorAll("*")]
+    const nodes = [copy, ...copy.querySelectorAll("*")]
+    for (const [i, node] of nodes.entries()) {
+      const source = from[i]!
+      const kinds = new Set(twins.get(source)?.kinds)
+      for (const kind of edits.get(source) ?? []) if (kind !== "duplicate") kinds.add(kind)
+      twins.set(node, { of: twins.get(source)?.of ?? source, copy, kinds })
+      const props = styled.get(source)
+      if (props) styled.set(node, new Set(props))
+      if (removed.has(source)) removed.set(node, removed.get(source) ?? null)
+      const shifted = shifts.get(source)
+      if (shifted && node !== copy) shifts.set(node, { ...shifted })
+      node.removeAttribute("id")
+    }
+    const shift = shifts.get(el)
+    if (shift) styleOf(copy).translate = shift.inline
+    const styles = from.map((source) => {
+      const css = getComputedStyle(source)
+      return copyProps.map((prop) => css.getPropertyValue(prop))
+    })
+    const rect = floating ? el.getBoundingClientRect() : null
+    if (rect) {
+      // Keep the original in its layout slot while the copy follows the pointer.
+      const style = styleOf(copy)
+      style.position = getComputedStyle(el).position === "fixed" ? "fixed" : "absolute"
+      style.inset = "0 auto auto 0"
+      style.boxSizing = "border-box"
+      style.width = `${rect.width}px`
+      style.height = `${rect.height}px`
+    }
+    el.after(copy)
+    for (const [i, node] of nodes.entries()) {
+      const css = getComputedStyle(node)
+      for (const [j, prop] of copyProps.entries()) {
+        const value = styles[i]![j]!
+        if (value !== css.getPropertyValue(prop)) styleOf(node).setProperty(prop, value)
+      }
+    }
+    if (rect) {
+      const at = copy.getBoundingClientRect()
+      styleOf(copy).left = `${rect.left - at.left}px`
+      styleOf(copy).top = `${rect.top - at.top}px`
+    }
+    return copy
+  }
+  function keepCopy(copy: Element) {
+    const at = { parent: copy.parentNode!, next: copy.nextSibling }
+    commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: () => put(copy, at.parent, at.next) })
+  }
   function duplicate(items: Element[]) {
     const edits = editKinds()
     const rects = new Map<Element, DOMRect>()
@@ -939,28 +992,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         for (const kid of flowChildren(parent)) rects.set(kid, kid.getBoundingClientRect())
     const copies: Element[] = []
     together(items, (el) => {
-      // SAFETY: a deep clone of an element is an element.
-      const copy = el.cloneNode(true) as Element
-      const from = [el, ...el.querySelectorAll("*")]
-      for (const [i, node] of [copy, ...copy.querySelectorAll("*")].entries()) {
-        const source = from[i]!
-        const kinds = new Set(twins.get(source)?.kinds)
-        for (const kind of edits.get(source) ?? []) if (kind !== "duplicate") kinds.add(kind)
-        twins.set(node, { of: twins.get(source)?.of ?? source, copy, kinds })
-        const props = styled.get(source)
-        if (props) styled.set(node, new Set(props))
-        if (removed.has(source)) removed.set(node, removed.get(source) ?? null)
-        const shifted = shifts.get(source)
-        if (shifted && node !== copy) shifts.set(node, { ...shifted })
-        node.removeAttribute("id")
-      }
-      const shift = shifts.get(el)
-      if (shift) styleOf(copy).translate = shift.inline
-      el.after(copy)
-      const at = { parent: copy.parentNode!, next: copy.nextSibling }
+      const copy = copyOf(el, edits)
       if (rects.has(el)) rects.set(copy, rects.get(el)!)
       copies.push(copy)
-      commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: () => put(copy, at.parent, at.next) })
+      keepCopy(copy)
     })
     settle(rects)
     choose(copies)
@@ -1445,6 +1480,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       },
     ],
   }
+  const panelProps = Object.values(FIELDS).flatMap((fields) => fields.map(({ prop }) => prop))
+  // A copy loses its ids and may no longer match selectors like :first-child.
+  // Leave matching styles in the cascade so they still follow theme changes.
+  const copyProps = [
+    ...panelProps,
+    ..."background-image background-size background-position background-repeat box-shadow padding font-family font-style text-transform text-decoration text-shadow white-space fill stroke".split(
+      " ",
+    ),
+  ]
   // Segments that show an icon; their text stays in the button for its name and for the value it reads.
   const SEG_GLYPHS: Record<string, string> = {
     left: '<path d="M4 6h16M4 12h10M4 18h14"/>',
@@ -1595,7 +1639,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const computedOf = (el: Element) => {
     const style = getComputedStyle(el)
     return Object.fromEntries(
-      [...Object.values(FIELDS).flatMap((fields) => fields.map(({ prop }) => prop)), ...BOXED]
+      [...panelProps, ...BOXED]
         .flatMap((prop) => [prop, ...longhands(prop)])
         .map((prop) => [prop, style.getPropertyValue(prop)]),
     )
@@ -2418,7 +2462,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
       return flush()
     }
-    for (const el of peers) outline(el, "mv-sel")
+    for (const el of drag ? dragPeers : peers) outline(el, "mv-sel")
     if (editing) {
       // The card stays by the words with its bar, clear of them and of the formatting strip.
       const r = outline(editing.el, "mv-editing")
@@ -3161,6 +3205,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       opacity: styleOf(el).getPropertyValue("opacity"),
       free: false,
       forced: false,
+      copying: false,
       deep: false,
       straight: false,
       line: null,
@@ -3179,6 +3224,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function holdKeys(e: PointerEvent | KeyboardEvent) {
     if (!drag) return
+    if (drag.copying !== e.altKey) {
+      if (drag.copying) {
+        for (const { el } of drag.members) el.remove()
+        drag.members = [selected!, ...peers].map(dragMember)
+      } else {
+        for (const { el, attr } of drag.members) setAttr(el, attr)
+        const edits = editKinds()
+        drag.members = drag.members.map(({ el }) => dragMember(copyOf(el, edits, true)))
+      }
+      drag.copying = e.altKey
+      surface.dataset.drag = drag.copying ? "copy" : ""
+      drag.el = drag.members[0]!.el
+      dragPeers = new Set(drag.members.slice(1).map(({ el }) => el))
+      for (const member of drag.members) lift(member)
+      dragDx = dragDy = Number.NaN
+      dragFaded = false
+      resetDragCache()
+    }
     drag.deep = e.metaKey || e.ctrlKey
     drag.forced = peers.length > 0 || e.altKey || dragFloating
     drag.straight = e.shiftKey
@@ -3251,7 +3314,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function endDrag(keep: boolean) {
     if (!drag) return
-    const { el, free, slot, dx, dy, guides, members } = drag
+    const { el, free, slot, dx, dy, guides, members, copying } = drag
     cancelAnimationFrame(scroller)
     const left = !(keep && free) && !still() ? el.getBoundingClientRect() : undefined
     const over = new Map<Element, Element | null>()
@@ -3276,7 +3339,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const { el: member, attr } of members) setAttr(member, attr)
     const place = ({ el: member, base }: ReturnType<typeof dragMember>) =>
       shiftBy(member, dx, dy, base, { aligned: member === el ? guides : [], over: over.get(member) ?? null })
-    if (keep && free && members.length > 1 && (dx || dy)) together(members, place)
+    if (copying) {
+      if (keep) {
+        together(members, (member) => {
+          keepCopy(member.el)
+          place(member)
+        })
+        return choose(members.map((member) => member.el))
+      }
+      for (const member of members) member.el.remove()
+    } else if (keep && free && members.length > 1 && (dx || dy)) together(members, place)
     else if (keep && free) place(members[0]!)
     else if (keep && slot) moveTo(el, slot, true, left)
     else if (left) settle(new Map([[el, left]]))
@@ -3423,7 +3495,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return choose(items.includes(item) ? rest : [...rest, item])
     }
     if (item && e.altKey) return duplicate([item])
-    if (item && env.activate?.(item)) return choose([])
+    if (item && env.activate?.(item, e)) {
+      lastClick.el = null
+      return choose([])
+    }
     if (item && lastClick.el === item && e.timeStamp - lastClick.at < 400) {
       const from = lastClick.from?.contains(item) ? lastClick.from : item
       lastClick = { el: null, at: 0, from: null }
@@ -3923,7 +3998,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
 /** Reads --hi, --hi-fill, --sf and, if set, --guide and the --mv-* properties from the shadow root that holds the layer. */
 export const MOVE_CSS: string =
   ".mv{position:fixed;inset:0;pointer-events:none;font:500 11px/16px ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
-  ".mv-surface{position:fixed;inset:0;pointer-events:auto;cursor:default;user-select:none;touch-action:pan-x pan-y pinch-zoom}.mv-surface[data-drag]{cursor:grabbing!important;touch-action:none}" +
+  ".mv-surface{position:fixed;inset:0;pointer-events:auto;cursor:default;user-select:none;touch-action:pan-x pan-y pinch-zoom}.mv-surface[data-drag]{cursor:grabbing!important;touch-action:none}.mv-surface[data-drag=copy]{cursor:copy!important}" +
   ".mv-fx>*{position:fixed;box-sizing:border-box;pointer-events:none}" +
   ".mv-marquee{border:1px solid var(--hi);background:color-mix(in oklab,var(--hi) 12%,transparent)}.mv-hover{outline:1.5px solid var(--hi);outline-offset:-.75px}.mv-sel{outline:2px solid var(--hi);outline-offset:-1px}.mv-editing{outline:2px solid var(--hi);outline-offset:3px;border-radius:2px}" +
   ".mv-origin{border:1.5px dashed color-mix(in oklab,var(--hi) 70%,transparent);border-radius:3px;background:color-mix(in oklab,var(--hi) 7%,transparent)}" +
@@ -3941,13 +4016,13 @@ export const MOVE_CSS: string =
   // surface. Every --mv-* property is optional and falls back to the look below.
   ".mv{color-scheme:var(--mv-scheme,light dark)}" +
   ".mv-card{--mv-ring:var(--mv-pill-ring,rgb(255 255 255/12%));position:fixed;top:0;left:0;box-sizing:border-box;display:flex;flex-direction:column;max-width:calc(100vw - 8px);border:1px solid var(--mv-ring);border-radius:var(--mv-pill-radius,12px);background:var(--mv-pill-bg,rgb(17 17 17/92%));color:var(--mv-pill-ink,#d4d4d4);color-scheme:dark;box-shadow:var(--mv-pill-shadow,0 8px 24px rgb(0 0 0/25%));backdrop-filter:var(--mv-pill-blur,blur(8px));font:500 12px/16px ui-sans-serif,system-ui,sans-serif;overflow:hidden;pointer-events:auto;user-select:none}.mv-card[hidden],.mv-card [hidden],.mv-nav[hidden]{display:none}.mv-card[data-open]{width:240px}.mv-card[data-moving]{cursor:grabbing}" +
-  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:0;padding:8px 1px 0;border:1px solid var(--mv-nav-ring,rgb(0 0 0/12%));border-radius:8px;background:var(--mv-nav-bg,#fff);color:var(--mv-nav-ink,#525252);color-scheme:light;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-nav[data-top]{padding:0 1px 8px}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
+  ".mv-nav{position:fixed;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:0;padding:8px 1px 0;border:1px solid var(--mv-nav-ring,var(--mv-pill-ring,rgb(255 255 255/12%)));border-radius:8px;background:var(--mv-nav-bg,var(--mv-pill-bg,rgb(17 17 17/92%)));--_mv-tab-ink:var(--mv-nav-ink);color:var(--_mv-tab-ink,var(--mv-pill-ink,#d4d4d4));color-scheme:dark;font:500 12px/16px ui-sans-serif,system-ui,sans-serif;pointer-events:auto;user-select:none}.mv-nav[data-top]{padding:0 1px 8px}.mv-card[data-up]{flex-direction:column-reverse}.mv-card[data-up] .mv-panel{box-shadow:inset 0 -1px var(--mv-ring)}.mv-card[data-left] .mv-bar{justify-content:flex-end}" +
   ".mv-bar{display:flex;flex:none;align-items:center;gap:2px;padding:4px;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;cursor:grab}" +
   ":is(.mv-bar,.mv-nav) button,.mv-seg button{all:unset;box-sizing:border-box;position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 8px;border-radius:8px;cursor:pointer;transition:background-color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1)),color 150ms var(--mv-ease,cubic-bezier(.23,1,.32,1))}" +
   ":is(.mv-bar,.mv-nav) [data-do]{width:28px;padding:0}:is(.mv-bar,.mv-nav) button::before{content:'';position:absolute;inset:-5px 0}" +
-  "@media(hover:hover){:is(.mv-bar,.mv-nav) button:not(:disabled,[aria-pressed=true],[aria-expanded=true]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--mv-pill-ink-hover,#fafafa)}}" +
+  "@media(hover:hover){:is(.mv-bar,.mv-nav) button:not(:disabled,[aria-pressed=true],[aria-expanded=true]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--_mv-tab-ink,var(--mv-pill-ink-hover,#fafafa))}}" +
   ":is(.mv-bar,.mv-nav) button:is([aria-pressed=true],[aria-expanded=true]){background:var(--mv-pill-on,#fafafa);color:var(--mv-pill-on-ink,#0a0a0a)}" +
-  ":is(.mv-bar,.mv-nav) button:focus-visible{outline:1px solid var(--mv-pill-focus,rgb(255 255 255/45%));outline-offset:-1px}" +
+  ":is(.mv-bar,.mv-nav) button:focus-visible{outline:1px solid var(--_mv-tab-ink,var(--mv-pill-focus,rgb(255 255 255/45%)));outline-offset:-1px}" +
   ":is(.mv-bar,.mv-nav,.mv-seg) button:not(:disabled):active{scale:.96}:is(.mv-bar,.mv-nav,.mv-seg) button:disabled{opacity:.5;cursor:default}" +
   ":is(.mv-bar,.mv-nav) svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}:is(.mv-bar,.mv-nav)[data-axis=x] [data-do=earlier] svg,:is(.mv-bar,.mv-nav)[data-axis=x] [data-do=later] svg{rotate:-90deg}" +
   // A floating surface for panels next to the bar. It follows the color scheme: light-dark() reads --mv-scheme.
@@ -3961,7 +4036,6 @@ export const MOVE_CSS: string =
   "@media(prefers-reduced-motion:reduce){.mv-seg button{transition:none}}" +
   "@media(prefers-reduced-motion:reduce){:is(.mv-bar,.mv-nav) button{transition:none}}" +
   ".mv-nav button{min-width:20px;height:20px;padding:0;border-radius:5px}.mv-nav [data-do]{width:22px}.mv-nav svg{width:12px;height:12px;stroke-width:2}" +
-  "@media(hover:hover){.mv-nav button:not(:disabled):hover{background:rgb(0 0 0/6%);color:#0a0a0a}}.mv-nav button:focus-visible{outline-color:rgb(0 0 0/45%)}" +
   ".mv-surface[data-editing]{pointer-events:none}" +
   ".mv-format{position:fixed;display:flex;align-items:center;gap:1px;padding:3px;pointer-events:auto;user-select:none}" +
   ".mv-format button{all:unset;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;font:600 13px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer}.mv-format button:disabled{opacity:.3;cursor:default}" +

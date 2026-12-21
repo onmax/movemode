@@ -36,6 +36,7 @@ window.tool = (${createMoveTool.toString()})({
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
   ${snap === undefined ? "" : `snap: ${snap},`}
+  activate: (element, event) => window.onActivate?.(element, event),
   onChange: (state) => window.onMoveChange?.(state),
   engine: ${ENGINE === "wasm" ? "window.engine" : "undefined"},
 });

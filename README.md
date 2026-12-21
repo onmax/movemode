@@ -50,7 +50,7 @@ Escape with nothing selected turns Design off. `start()` and `stop()` keep the t
 
 ## The card
 
-A selected element gets a dark card beside it with **Text**, **Style**, **Duplicate** and **Delete**, and a small white tab under it with parent, child, earlier and later. Child goes back to the element you climbed from, or else the first child. The **Style** button opens a panel for display, spacing, size, type, color, border and opacity. Pass `panel: false` to leave it out and call `setStyle(element, prop, value)` and `styleOf(element)` yourself. The selection also has resize handles and padding and margin zones to drag, as in Figma; Alt edits one side.
+A selected element gets a dark card beside it with **Text**, **Style**, **Duplicate** and **Delete**, and a small tab under it with parent, child, earlier and later. Child goes back to the element you climbed from, or else the first child. The **Style** button opens a panel for display, spacing, size, type, color, border and opacity. Pass `panel: false` to leave it out and call `setStyle(element, prop, value)` and `styleOf(element)` yourself. The selection also has resize handles and padding and margin zones to drag, as in Figma; Alt edits one side.
 
 Editing text shows bold, italic, underline, strikethrough and link buttons: Ctrl or ⌘ + B, I, U and K, and Ctrl or ⌘ + Shift + X. Enter keeps the text, Escape cancels, and Shift + Enter adds a line break.
 
@@ -74,7 +74,7 @@ On a server, validate browser changes with `MoveChangeSchema` from `movemode/cha
 | Drag to open space           | Place freely and snap to nearby edges and centers                                                                       |
 | Shift + drag                 | Lock to one axis, snap at 12px instead of 6px                                                                           |
 | Alt + click                  | Duplicate the clicked element                                                                                           |
-| Alt + drag                   | Place freely, even over a sibling                                                                                       |
+| Option/Alt + drag            | Drag a copy and leave the original in place                                                                             |
 | Ctrl or ⌘ + drag             | Drop inside the element under the pointer                                                                               |
 | Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift                                                                 |
 | Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                                                                                       |

@@ -1,13 +1,11 @@
 {
-  "hint": "Drag a button to move it. Alt-click to duplicate. Undo with ⌘Z or Ctrl+Z.",
+  "hint": "Drag to move. Option/Alt-drag to duplicate. Ctrl/⌘-click to activate. Ctrl/⌘Z to undo.",
   "playground": "Try the playground",
   "guide": "Read the guide",
   "agent": "Agent prompt",
   "prompt": "Add movemode to this project: install the movemode package from npm. Mount it in the browser with mountMove from \"movemode\", passing ignore for our own UI controls, and wire a toggle to tool.start() and tool.stop(). Format tool.changes() with formatMoveChange and MOVE_GUIDE from \"movemode/change\". See https://movemode.onmax.me/guide/installation for options and CSS color variables.",
   "copy": "Copy",
   "copied": "Copied",
-  "reset": "Reset",
-  "undo": "Undo",
   "copyChanges": "Copy for agent",
   "copyError": "Copy failed",
   "packageManager": "Package manager"

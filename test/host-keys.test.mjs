@@ -54,3 +54,29 @@ test("keys on a control the host excluded don't act on the selection, and the sa
     assert.deepEqual(await ids("#row > div:not([style*=none])"), ["b", "c"])
   }, HOSTED)
 })
+
+test("the host can activate on Ctrl or Command click and leave plain clicks for selection", async () => {
+  await withFrame(async ({ page, read }) => {
+    await read(() => {
+      window.clicks = 0
+      document.querySelector("#a").addEventListener("click", () => window.clicks++)
+      window.onMoveChange = (state) => (window.selected = state.selected)
+      window.onActivate = (element, event) => {
+        if (!event.ctrlKey && !event.metaKey) return false
+        element.click()
+        return true
+      }
+    })
+    const state = () => read(() => [window.clicks, window.selected])
+    await page.mouse.click(A.x, A.y)
+    assert.deepEqual(await state(), [0, "div#a"])
+    for (const [index, key] of ["Control", "Meta"].entries()) {
+      await page.keyboard.down(key)
+      await page.mouse.click(A.x, A.y)
+      await page.keyboard.up(key)
+      assert.deepEqual(await state(), [index + 1, null])
+      await page.mouse.click(A.x, A.y)
+      assert.deepEqual(await state(), [index + 1, "div#a"])
+    }
+  })
+})

@@ -18,7 +18,7 @@ Pointer and keyboard controls while Design is on.
 | Drag to open space           | Place freely and snap to nearby edges and centers         |
 | Shift + drag                 | Lock to one axis, snap at 12px instead of 6px             |
 | Alt + click                  | Duplicate the clicked element                             |
-| Alt + drag                   | Place freely, even over a sibling                         |
+| Option/Alt + drag            | Drag a copy and leave the original in place               |
 | Ctrl or ⌘ + drag             | Drop inside the element under the pointer                 |
 | Arrow keys                   | Move one place. With Alt, nudge 1px, or 10px with Shift   |
 | Ctrl or ⌘ + Alt + Arrow keys | Resize by 1px, or 10px with Shift                         |
@@ -39,6 +39,8 @@ Pointer and keyboard controls while Design is on.
 Near a gap between siblings, a drop line shows where the element lands. Dropping reorders it in the DOM, reported as `Moved`.
 
 Away from a gap, the element follows the pointer. Dropping keeps its DOM order and shifts its position, reported as `Placed freely`.
+
+Hold Option on Mac or Alt on Windows and Linux while dragging to move a copy. Release the pointer before the key to keep the copy. Press Escape to cancel. A single undo removes the whole copy, even for a group.
 
 Shift, Alt, Ctrl, and ⌘ apply right away when pressed or released mid-drag.
 
@@ -65,7 +67,7 @@ Hold Shift to lock to the axis you moved along most, keeping the other at 0, and
 
 ## The card
 
-A selected element gets a dark floating card beside it. Its buttons are **Text**, **Style**, **Duplicate** and **Delete**, each with the shortcut above. A small white tab under the card holds four more:
+A selected element gets a dark floating card beside it. Its buttons are **Text**, **Style**, **Duplicate** and **Delete**, each with the shortcut above. A small tab under the card holds four more:
 
 | Button  | Result                                                                            |
 | ------- | --------------------------------------------------------------------------------- |
