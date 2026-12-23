@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue"
-import { createMoveTool, createTargets, MOVE_CSS, type MoveTool } from "../../../../src/index.ts"
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue"
+import { createMoveTool, createTargets, MOVE_CSS, type MoveState, type MoveTool } from "../../../../src/index.ts"
 import { formatMoveChange, MOVE_GUIDE } from "../../../../src/change.ts"
-import { createDock, type Dock } from "../../../../src/dock.ts"
+import DesignPill from "../DesignPill.vue"
 import copy from "../../home.json"
 
 const canvas = ref<HTMLElement>()
@@ -18,8 +18,16 @@ const command = computed(() =>
     : `${manager.value} ${manager.value === "npm" ? "install" : "add"} ../movemode`,
 )
 let tool: MoveTool
-let dock: Dock
+const active = ref(false)
+const state = shallowRef<MoveState>()
+const announcement = ref("")
 let feedbackTimer: ReturnType<typeof setTimeout>
+
+function setDesign(on: boolean) {
+  active.value = on
+  if (on) tool.start()
+  else tool.stop()
+}
 
 async function write(value: string, key: string) {
   try {
@@ -66,26 +74,23 @@ onMounted(() => {
       control.click()
       return true
     },
-    onLeave: () => dock.set(false),
-    say: (text) => dock.say(text),
-    onChange(state) {
-      dock.render(state)
-      const { rev } = state
+    onLeave: () => setDesign(false),
+    say: (text) => (announcement.value = text),
+    onChange(next) {
+      state.value = next
+      const { rev } = next
       if (rev === revision) return
       revision = rev
       edits.value = tool.changes().map((entry) => formatMoveChange(entry.change))
     },
   })
-  dock = createDock(tool, shadow, { at: "top" })
-  dock.host.style.setProperty("--mv-dock-offset", "var(--ui-header-height, 3.5rem)")
-  dock.set(true)
+  setDesign(true)
   document.addEventListener("focusin", onFocus)
 })
 onBeforeUnmount(() => {
   clearTimeout(feedbackTimer)
   document.removeEventListener("focusin", onFocus)
   tool.stop()
-  dock.remove()
 })
 </script>
 
@@ -133,6 +138,8 @@ onBeforeUnmount(() => {
     </div>
     <div ref="overlay" class="mm-overlay" />
     <Teleport to="body">
+      <DesignPill v-if="state" :tool="tool" :state="state" :active="active" @toggle="setDesign(!active)" />
+      <div class="sr-only" role="status">{{ announcement }}</div>
       <div v-if="edits.length" class="mm-dock">
         <button type="button" @click="write([MOVE_GUIDE, ...edits].join('\n\n'), 'changes')">
           <span>{{ edits.length }}</span>{{ feedback === "changes" ? copy.copied : copy.copyChanges }}
@@ -343,6 +350,11 @@ onBeforeUnmount(() => {
   top: 100%;
   filter: drop-shadow(0 2px 3px #0003);
   transform: translate(-5px, -5px);
+}
+@media (pointer: coarse) {
+  .mm-canvas {
+    padding-top: max(8rem, 6vh);
+  }
 }
 @media (max-width: 430px) {
   .mm-row a {
