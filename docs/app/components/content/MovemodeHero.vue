@@ -13,9 +13,7 @@ const feedback = ref("")
 const managers = ["npm", "pnpm", "yarn", "bun"]
 const manager = ref("pnpm")
 const command = computed(() =>
-  manager.value === "agent"
-    ? copy.prompt
-    : `${manager.value} ${manager.value === "npm" ? "install" : "add"} movemode`,
+  manager.value === "agent" ? copy.prompt : `${manager.value} ${manager.value === "npm" ? "install" : "add"} movemode`,
 )
 let tool: MoveTool
 const active = ref(false)
