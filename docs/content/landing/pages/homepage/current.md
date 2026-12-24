@@ -20,7 +20,7 @@ Drag elements in the browser, then hand your agent plain-text changes to apply t
 
 npm, pnpm, yarn, bun, Agent prompt
 
-`pnpm add ../movemode`
+`pnpm add movemode`
 
 Drag a button, draw a selection box from empty space, or Shift-click to toggle.
 
