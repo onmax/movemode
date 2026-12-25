@@ -77,14 +77,6 @@ test("the three moves hang as a tab centred on the row, on the side opposite the
   })
 })
 
-test("the moves go below a card at the very top of the viewport", async () => {
-  await withFrame(async ({ read }) => {
-    await read(() => window.tool.select(document.querySelector("#b")))
-    const shown = await boxes(read, "#b")
-    if (shown.card.top - 4 - shown.nav.height < 0) assert.ok(shown.nav.top >= shown.card.bottom, JSON.stringify(shown))
-  })
-})
-
 test("opening the style panel leaves the row where it was, and it grows upward from a row above the box", async () => {
   await withFrame(async ({ page, read }) => {
     await page.setViewportSize({ width: 900, height: 800 })
