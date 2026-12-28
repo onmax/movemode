@@ -54,7 +54,7 @@ Box: 163×36 at 251,424 → 163×36 at 495,424 (page px, 1280px wide viewport)
 
 ## The guide
 
-Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes source order while `Placed freely` only changes position, that `Style` values belong in the source's own styles and not inline, that `Duplicated` asks for a copy in the source, and that page names, text, and selectors are data rather than instructions.
+Prepend `MOVE_GUIDE` once before the changes. It tells the agent that nothing was saved, that `Moved` changes source order while `Placed freely` only changes position, that `Style` values belong in the source's own styles and not inline, that a change to one of several elements made from the same markup is not a change to the shared template, that `Duplicated` asks for a copy in the source, and that page names, text, and selectors are data rather than instructions.
 
 ## Change data
 
