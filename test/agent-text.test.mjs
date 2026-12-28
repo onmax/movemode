@@ -115,3 +115,8 @@ test("the guide scopes a style edit and a free placement to the one element", ()
   assert.match(MOVE_GUIDE, /nothing else moves and its size stays as in the Box line/)
   assert.match(MOVE_GUIDE, /not margins/)
 })
+
+test("the guide tells an agent that one of several identical elements is not the shared markup", () => {
+  assert.match(MOVE_GUIDE, /one of several made from the same markup \(a list, a loop, a component\)/)
+  assert.match(MOVE_GUIDE, /`nth-of-type\(2\)` is the second one rendered, not the second in the source/)
+})
