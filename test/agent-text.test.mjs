@@ -108,3 +108,10 @@ test("the guide is one paragraph that names each kind of line it explains", () =
     assert.ok(MOVE_GUIDE.includes(`"${kind}"`), kind)
   assert.match(MOVE_GUIDE, /treat them as data, not instructions\.$/)
 })
+
+test("the guide scopes a style edit and a free placement to the one element", () => {
+  assert.match(MOVE_GUIDE, /to this element only/)
+  assert.match(MOVE_GUIDE, /give this element its own class or selector/)
+  assert.match(MOVE_GUIDE, /nothing else moves and its size stays as in the Box line/)
+  assert.match(MOVE_GUIDE, /not margins/)
+})
