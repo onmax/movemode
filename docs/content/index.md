@@ -10,7 +10,7 @@ seo:
 
 # Rearrange the page for your coding agent
 
-Drag elements in the browser, then hand your agent plain-text changes to apply to the source.
+Drag a button or tap it and use the arrows. Review what moved, then copy the changes for your coding agent.
 
 ::
 
@@ -19,8 +19,8 @@ Drag elements in the browser, then hand your agent plain-text changes to apply t
 ## From browser edit to source
 
 1. **Edit the page** Drag, rewrite, style, duplicate, or delete elements in the rendered preview.
-2. **Copy the changes** Repeated drags collapse into one plain-text description per element against the published page.
-3. **Apply in source** Paste the text into your coding agent to update your codebase.
+2. **Review the changes** Open Changes to see one description per element, even if you moved it several times.
+3. **Copy for agent** Paste the instructions into your coding agent to apply the edits in your source files.
 
 ## What the agent reads
 

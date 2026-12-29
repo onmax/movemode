@@ -14,7 +14,7 @@ function onKey(event: KeyboardEvent) {
     return
   const from = event.composedPath()[0]
   if (from instanceof HTMLElement && (from.isContentEditable || from.matches("input, textarea, select"))) return
-  if (document.querySelector(":modal")) return
+  if (document.querySelector(":modal") || (from instanceof Element && from.closest(":modal"))) return
   event.preventDefault()
   emit("toggle")
 }

@@ -23,6 +23,7 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 .history[inert]{opacity:0;visibility:hidden;transform:translateY(12px)}
 :host([data-at=top]) .history[inert]{transform:translateY(-12px)}
 .pill button{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;transition:background-color 150ms var(--ease),color 150ms var(--ease)}
+.pill button[hidden]{display:none}
 .pill button[aria-label]{padding:0}
 .pill button:disabled{opacity:.5;cursor:default}
 .pill button:not(:disabled):active{scale:.96}
@@ -41,6 +42,7 @@ svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:
 .confirm button:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:2px}
 .confirm button[data-do=confirm]:focus-visible{outline-color:#fafafa}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(pointer:coarse){.mode button{min-height:44px}}
 @media(hover:hover){.pill button:not(:disabled,[aria-pressed=true]):hover,.confirm button:not([data-do=confirm]):hover{background:var(--mv-pill-hover,rgb(255 255 255/8%));color:var(--_mv-tab-ink,var(--mv-pill-ink-hover,#fafafa))}}
 @media(prefers-reduced-motion:reduce){.pill button,.confirm button,.history{transition:none}}
 `
@@ -123,6 +125,7 @@ export function createDock(
       if (ours) e.stopImmediatePropagation()
       return
     }
+    if (from.closest?.(":modal")) return
     if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && /^d$/i.test(e.key)) {
       set(!on)
       e.preventDefault()

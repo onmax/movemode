@@ -1,3 +1,5 @@
+import { formatMoveChange } from "../src/change.ts"
+import { message, review } from "./review.ts"
 import { mountMove } from "../src/index.ts"
 
 // `?stress` on the page's URL adds 5,000 elements, to time moves on a large page: the benchmark opens it, the dock does not.
@@ -10,14 +12,42 @@ const STRESS = 5000
 const shell = frameElement?.hasAttribute("data-movemode-page") ? frameElement : null
 const dockWindow = (shell?.ownerDocument.defaultView ?? window) as Window & typeof globalThis
 
+const changes = document.createElement("button")
+changes.type = "button"
+changes.hidden = true
+changes.setAttribute("aria-haspopup", "dialog")
+let revision = 0
+let edits: string[] = []
+changes.addEventListener("click", () => review("Changes", message(edits), edits))
+
 const tool = mountMove({
+  onChange({ rev }) {
+    if (shell || rev === revision) return
+    revision = rev
+    edits = tool.changes().map(({ change }) => formatMoveChange(change))
+    changes.hidden = !edits.length
+    changes.textContent = `Changes (${edits.length})`
+  },
   dock: { at: shell ? "top" : "bottom", document: dockWindow.document },
-  ignore: (element) => !!element.closest("drop-comments, drop-bubble, drop-ins, drop-edit"),
+  ignore: (element) =>
+    !!element.closest("drop-comments, drop-bubble, drop-ins, drop-edit, move-review, dialog[data-review]"),
 })
 
 // The frame starts a gap below the history group, which shows only while Design is on, so the page never jumps.
-if (shell) {
-  const root = dockWindow.document.querySelector("move-mode-dock")!.shadowRoot!
+const root = dockWindow.document.querySelector("move-mode-dock")!.shadowRoot!
+if (!shell) {
+  const hint = document.createElement("span")
+  hint.textContent = matchMedia("(pointer: coarse)").matches
+    ? "Tap an item, then use the arrows"
+    : "Drag an item to move it"
+  const style = document.createElement("style")
+  style.textContent = `
+    .mode > span{padding:0 8px;max-width:calc(100vw - 120px);white-space:normal;line-height:1.3}
+    .mode [aria-pressed=false] ~ span,.mode button:not([hidden]) + span{display:none}
+  `
+  root.append(style)
+  root.querySelector(".mode")!.append(changes, hint)
+} else {
   const dock = root.querySelector<HTMLElement>(".dock")!
   const history = root.querySelector<HTMLElement>(".history")!
   const fit = () =>

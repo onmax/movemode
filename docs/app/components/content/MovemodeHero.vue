@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue"
 import { createMoveTool, createTargets, MOVE_CSS, type MoveState, type MoveTool } from "../../../../src/index.ts"
-import { formatMoveChange, MOVE_GUIDE } from "../../../../src/change.ts"
+import { formatMoveChange } from "../../../../src/change.ts"
+import { message, review } from "../../../../demo/review.ts"
 import DesignPill from "../DesignPill.vue"
 import copy from "../../home.json"
 
@@ -30,9 +31,10 @@ function setDesign(on: boolean) {
 async function write(value: string, key: string) {
   try {
     await navigator.clipboard.writeText(value)
-    feedback.value = key
+    feedback.value = value
   } catch {
-    feedback.value = "error"
+    feedback.value = ""
+    review(key === "changes" ? copy.changes : manager.value === "agent" ? copy.agent : copy.install, value)
   }
   clearTimeout(feedbackTimer)
   feedbackTimer = setTimeout(() => (feedback.value = ""), 2000)
@@ -122,30 +124,36 @@ onBeforeUnmount(() => {
             :aria-pressed="manager === name"
             @click="manager = name"
           >
-            <Icon v-if="name === 'agent'" name="lucide:sparkles" />{{ name === "agent" ? copy.agent : name }}
+            {{ name === "agent" ? copy.agent : name }}
           </button>
         </div>
         <div class="mm-command">
-          <button data-move type="button" :aria-label="copy.copy" @click="write(command, 'install')">
+          <button
+            data-move
+            type="button"
+            :aria-label="manager === 'agent' ? copy.copyPrompt : copy.copyInstall"
+            @click="write(command, 'install')"
+          >
             <code>{{ command }}</code>
-            <Icon :name="feedback === 'install' ? 'lucide:check' : 'lucide:copy'" />
+            <Icon :name="feedback === command ? 'lucide:check' : 'lucide:copy'" />
           </button>
         </div>
       </div>
-      <div data-move class="mm-hint"><Icon name="lucide:mouse-pointer-2" />{{ copy.hint }}</div>
+      <div class="mm-hint"><Icon name="lucide:mouse-pointer-2" />{{ active ? copy.hint : copy.inactiveHint }}</div>
     </div>
     <div ref="overlay" class="mm-overlay" />
     <Teleport to="body">
       <DesignPill v-if="state" :tool="tool" :state="state" :active="active" @toggle="setDesign(!active)" />
       <div class="sr-only" role="status">{{ announcement }}</div>
       <div v-if="edits.length" class="mm-dock">
-        <button type="button" @click="write([MOVE_GUIDE, ...edits].join('\n\n'), 'changes')">
-          <span>{{ edits.length }}</span>{{ feedback === "changes" ? copy.copied : copy.copyChanges }}
+        <button type="button" aria-haspopup="dialog" @click="review(copy.changes, message(edits), edits)">
+          {{ copy.changes }} <span>({{ edits.length }})</span>
+        </button>
+        <button type="button" @click="write(message(edits), 'changes')">
+          {{ feedback === message(edits) ? copy.copied : copy.copyChanges }}
         </button>
       </div>
-      <div role="status" :class="feedback === 'error' ? 'mm-dock' : 'sr-only'">
-        {{ feedback === "error" ? copy.copyError : feedback ? copy.copied : "" }}
-      </div>
+      <div role="status" class="sr-only">{{ feedback ? copy.copied : "" }}</div>
     </Teleport>
   </section>
 </template>
@@ -310,12 +318,15 @@ onBeforeUnmount(() => {
     0 5px 20px #0002;
   white-space: nowrap;
 }
+.mm-dock button:last-child:hover {
+  opacity: 0.85;
+}
 .mm-dock button:last-child {
   color: var(--ui-bg);
   background: var(--ui-text-highlighted);
   border-radius: 0.7rem;
 }
-.mm-dock button:last-child span {
+.mm-dock button span {
   font-variant-numeric: tabular-nums;
 }
 .mm-box {
@@ -350,6 +361,10 @@ onBeforeUnmount(() => {
   transform: translate(-5px, -5px);
 }
 @media (pointer: coarse) {
+  .mm-dock button,
+  .mm-tabs button {
+    min-height: 44px;
+  }
   .mm-canvas {
     padding-top: max(8rem, 6vh);
   }
