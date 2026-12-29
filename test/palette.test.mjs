@@ -155,6 +155,20 @@ test("the palette keeps a picker for any other color, and what it picks lands in
   })
 })
 
+test("hidden elements leave room for visible colors and revealing one refreshes the palette", async () => {
+  const hidden = '<i hidden style="background:#123456"></i>'
+  const html = PAGE.replace("<body>", `<body>${hidden.repeat(5000)}`)
+  await styling(async ({ page, read }) => {
+    await open(page, "Background color")
+    const colors = async () => (await chips(page, "Background color")).map(({ color }) => color)
+    assert.deepEqual(await colors(), ["#000000", "#dddddd", "#eeeeee", "#cccccc"])
+    await page.keyboard.press("Escape")
+    await read(() => (document.querySelector("i").hidden = false))
+    await open(page, "Background color")
+    assert.ok((await colors()).includes("#123456"))
+  }, html)
+})
+
 test("on a page of thousands of elements the palette reads the styles of 1,500 at most, and only once", async () => {
   const html = PAGE.replace("</body>", `<div>${'<b style="color:#123456">x</b>'.repeat(5000)}</div></body>`)
   await styling(async ({ page, read }) => {

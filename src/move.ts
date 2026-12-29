@@ -1796,11 +1796,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (paletteCache) return paletteCache
     const raw = new Map<string, number>()
     const count = (color: string) => raw.set(color, (raw.get(color) ?? 0) + 1)
-    // A page of thousands of elements still opens the palette at once: only its first 1500 are read.
+    // Bound the walk separately so hidden elements do not spend the budget for style reads.
     const all = doc.body.getElementsByTagName("*")
-    for (let i = 0; i < Math.min(all.length, 1500); i++) {
-      const el = all[i]!
+    for (let i = 0, visible = 0; i < 6000 && visible < 1500; i++) {
+      const el = all[i]
+      if (!el) break
       if (!env.isPage(el) || !el.checkVisibility({ visibilityProperty: true })) continue
+      visible++
       const style = getComputedStyle(el)
       if (ownsText(el)) count(style.color)
       count(style.backgroundColor)
@@ -1836,7 +1838,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["style", "class"],
+      attributeFilter: ["style", "class", "hidden"],
     })
     return paletteCache
   }
