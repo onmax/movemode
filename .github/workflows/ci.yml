@@ -32,8 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm lint
-      - run: pnpm build
-      - run: pnpm typecheck
+      # Tests build the package first. Typecheck uses the resulting declarations.
       - run: pnpm test
+      - run: pnpm typecheck
       # Builds the demo first: the playground of the docs loads it.
       - run: pnpm docs:build
