@@ -541,3 +541,31 @@ for (const mode of ["redo", "published"]) {
     })
   })
 }
+
+test("reset joins a split even when the page replaced another formatted branch", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    for (const word of ["faster", "reading"]) {
+      await select(word)
+      await page.keyboard.press("Control+b")
+    }
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t a").textContent = "live"
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("reading", "live"))
+  })
+})
+
+test("joining a split leaves a live sibling before the next word", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelectorAll("#t strong")[1].insertAdjacentHTML("beforebegin", "<span>live</span>")
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("<strong>", "<span>live</span><strong>"))
+  })
+})

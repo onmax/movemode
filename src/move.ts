@@ -996,16 +996,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       },
       undo: () => {
         if (ignored.has("parent")) return
-        if (atDestination()) origin()
-        else {
+        if (atDestination()) {
+          destination = rememberPosition(el)
+          origin()
+        } else {
           ignored.add("parent")
           supersede(el, "parent", ignored)
         }
       },
       redo: () => {
         if (ignored.has("parent")) return
-        if (atSource()) destination()
-        else {
+        if (atSource()) {
+          origin = rememberPosition(el)
+          destination()
+        } else {
           ignored.add("parent")
           supersede(el, "parent")
         }
@@ -1214,6 +1218,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (ignored) {
       for (const [node, prior] of from.parents) {
         const kids = to.parents.get(node)
+        const skipBranch = () => {
+          ignored?.add(node)
+          for (const kid of prior) if (isTextOrComment(kid) && wordsChanged(kid)) ignored?.add(kid)
+        }
         // Replaying a split requires the original, joined text still to be in place.
         if (
           kids &&
@@ -1224,8 +1232,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
               (kid.parentNode !== node || (kids.length > prior.length && kid.nodeValue !== from.words.get(kid))),
           )
         ) {
-          ignored.add(from.root)
-          break
+          skipBranch()
+          continue
         }
         // The mark belongs to the reviewer, but the page may have replaced its contents.
         if (
@@ -1245,13 +1253,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           if (from.parents.get(node) === replacements) continue
         }
         if (prior.some((kid) => kid.parentNode !== node && !kids?.includes(kid))) {
-          ignored.add(from.root)
-          break
+          skipBranch()
         }
       }
     }
     for (const [node, kids] of to.parents) {
-      if (ignored?.has(to.root)) break
+      if (ignored?.has(node)) continue
       const prior = from.parents.get(node) ?? []
       if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
       // Replace only the old children still present. Keep the page's additions in their slots and skip removals.
@@ -1263,6 +1270,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         if (!known.has(child)) {
           if (!pending.includes(child)) next.push(child)
         } else if (index < pending.length) {
+          // A removed fragment must not consume the next surviving sibling's slot.
+          if (known.has(pending[index]!) && !pending.includes(child)) continue
           next.push(pending[index++]!)
           // A single text node can expand into a prefix, a mark and a suffix in the same slot.
           if (isTextOrComment(child) && wordsChanged(child)) {

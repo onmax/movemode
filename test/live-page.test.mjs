@@ -391,3 +391,18 @@ test("undoing a superseded color keeps the newer color available for redo", asyn
     assert.deepEqual(colors, ["blue", "green"])
   })
 })
+
+test("redo restores a move before a sibling the page appended", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#row").insertAdjacentHTML("beforeend", '<div id="d"></div>')
+      window.tool.start()
+      window.tool.undo()
+    })
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c", "d"])
+    await read(() => window.tool.redo())
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a", "d"])
+  })
+})
