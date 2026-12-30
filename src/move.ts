@@ -92,6 +92,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     batch?: symbol
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
+    rebase?: () => void
     undo: () => unknown
     redo: () => unknown
   }
@@ -859,7 +860,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
-    const origin = { parent: el.parentNode!, next: el.nextSibling }
+    // Keep fallback anchors in case the page removes the immediate sibling.
+    const position = () => {
+      const following: Node[] = []
+      for (let node = el.nextSibling; node; node = node.nextSibling) following.push(node)
+      return { parent: el.parentNode!, following }
+    }
+    let origin = position()
     const rects = new Map<Element, DOMRect>()
     if (animate && !still()) {
       for (const parent of el.parentElement === slot.parent ? [slot.parent] : [el.parentElement!, slot.parent])
@@ -872,7 +879,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({
       el,
       kind: "move",
-      undo: () => el.isConnected && origin.parent.isConnected && put(el, origin.parent, origin.next),
+      rebase: () => {
+        if (el.isConnected) origin = position()
+      },
+      undo: () => {
+        if (el.isConnected && origin.parent.isConnected)
+          put(el, origin.parent, origin.following.find((node) => node.parentNode === origin.parent) ?? null)
+      },
       redo: () => el.isConnected && slot.parent.isConnected && put(el, slot.parent, slot.before),
     })
     if (env.say) {
@@ -3798,7 +3811,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const { parentNode, nextSibling } = el
       takeBack()
       return () => {
-        if (kind === "move" && !el.isConnected) return
+        if (kind === "move" && (!el.isConnected || !parentNode?.isConnected)) return
         if (parentNode) put(el, parentNode, nextSibling)
         else el.remove()
       }
@@ -4030,7 +4043,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (let i = done.length - 1; i >= 0; i--) {
       const op = done[i]!
       if (!keep.has(op)) op.undo()
-      else if (first >= 0 && i > first && op.kind === "move") resume.push(liftEdit(op))
+      else if (first >= 0 && i > first && op.kind === "move") {
+        const putBack = liftEdit(op)
+        resume.push(() => {
+          op.rebase?.()
+          putBack()
+        })
+      }
     }
     for (const putBack of resume.reverse()) putBack()
     done.length = undone.length = 0

@@ -176,3 +176,39 @@ test("reading a move after the page removes the original parent keeps the elemen
     assert.equal(await read(() => document.querySelector("#a")?.parentElement.id), "col")
   })
 })
+
+test("a retained move measures and resets against the order before the reverted move", async () => {
+  await withFrame(async ({ drag, read, ids, page }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => window.tool.select(document.querySelector("#c")))
+    await page.keyboard.press("ArrowLeft")
+    assert.deepEqual(await ids(ORDER), ["c", "b", "a"])
+    await read(() => window.tool.revert(document.querySelector("#a")))
+    assert.deepEqual(await ids(ORDER), ["a", "c", "b"])
+    assert.deepEqual(
+      await read(() => window.tool.published(() => Array.from(document.querySelector("#row").children, (el) => el.id))),
+      ["a", "b", "c"],
+    )
+    await read(() => window.tool.reset())
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c"])
+  })
+})
+
+test("reset uses the next surviving sibling when the original anchor disappears", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => {
+      document.querySelector("#b").remove()
+      window.tool.reset()
+    })
+    assert.deepEqual(await ids(ORDER), ["a", "c"])
+  })
+})
+
+test("a screenshot does not return an element to a removed destination", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: 160, y: 119 })
+    await read(() => window.tool.published(() => document.querySelector("#col").remove()))
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c"])
+  })
+})
