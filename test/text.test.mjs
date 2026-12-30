@@ -417,3 +417,34 @@ test("undoing a mark preserves words the page updated inside it", async () => {
     assert.equal(await html(), BEFORE.replace("faster", "sooner"))
   })
 })
+
+test("reset joins formatted pieces before undoing an earlier text edit", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await select("sooner")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    assert.equal(await html(), BEFORE.replace("faster", "<strong>sooner</strong>"))
+    assert.equal(await read(() => window.tool.published(() => document.querySelector("#t").outerHTML)), BEFORE)
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE)
+  })
+})
+
+test("reset unwraps a mark whose contents the page replaced", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t strong").textContent = "sooner"
+    })
+    assert.equal((await changes()).length, 1)
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})

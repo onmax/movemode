@@ -1075,7 +1075,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function editKinds() {
     const edits = new Map<Element, Set<Op["kind"]>>()
-    for (const { el, kind } of done) {
+    for (const { el, kind, ignored } of done) {
+      if (kind === "move" && ignored?.has("parent")) continue
       let kinds = edits.get(el)
       if (!kinds) {
         kinds = new Set()
@@ -1209,6 +1210,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (ignored) {
       for (const [node, prior] of from.parents) {
         const kids = to.parents.get(node)
+        // The mark belongs to the reviewer, but the page may have replaced its contents.
+        if (!kids && from.root.contains(node) && prior.length === 1 && prior[0]!.parentNode !== node) {
+          const replacements = Array.from(node.childNodes)
+          for (const siblings of to.parents.values()) {
+            const index = siblings.indexOf(prior[0]!)
+            if (index < 0) continue
+            siblings.splice(index, 1, ...replacements)
+            from.parents.set(node, replacements)
+            break
+          }
+          if (from.parents.get(node) === replacements) continue
+        }
         if (prior.some((kid) => kid.parentNode !== node && !kids?.includes(kid))) {
           ignored.add(from.root)
           break
@@ -1530,7 +1543,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (!keep || !textOf(el) || el.innerHTML === was) restoreShape(shapeOf(el), beforeShape)
       else {
         const afterShape = shapeOf(el)
-        // Keep unchanged pieces on both sides so undo unwraps the live words even if the page rewrites one.
+        // Normally join the pieces again so earlier edits see the text node they recorded.
+        // If the page changed a piece, unwrap the live nodes instead.
+        const preserve: (() => void)[] = []
         for (const group of new Set(pieces.values())) {
           const first = group[0]!
           const live = group.filter((piece) => afterShape.words.has(piece))
@@ -1538,8 +1553,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           for (const kids of beforeShape.parents.values()) {
             const index = kids.indexOf(first)
             if (index < 0) continue
-            kids.splice(index, 1, ...live)
-            for (const piece of live) beforeShape.words.set(piece, piece.data)
+            preserve.push(() => {
+              if (beforeShape.words.get(first) === afterShape.words.get(first)) return
+              if (live.every((piece) => piece.data === afterShape.words.get(piece) && el.contains(piece))) return
+              const at = kids.indexOf(first)
+              if (at < 0) return
+              kids.splice(at, 1, ...live)
+              for (const piece of live) beforeShape.words.set(piece, afterShape.words.get(piece)!)
+            })
             break
           }
         }
@@ -1548,7 +1569,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           el,
           kind: "text",
           ignoredText,
-          undo: () => restoreShape(afterShape, beforeShape, ignoredText),
+          undo: () => {
+            for (const keepPieces of preserve) keepPieces()
+            restoreShape(afterShape, beforeShape, ignoredText)
+          },
           redo: () => restoreShape(beforeShape, afterShape, ignoredText),
         })
         env.say?.("Text changed")
@@ -4013,7 +4037,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   function measureChanges(): MoveEntry[] {
     finishEdits(true)
     for (const { el } of done) reconcile(el)
-    const edits = editKinds()
+    let edits = editKinds()
     const did = (el: Element, kind: Op["kind"]) => edits.get(el)?.has(kind) || !!twins.get(el)?.kinds.has(kind)
     // A copy also holds what was done inside the element it copies. A deleted copy leaves nothing to make, and neither
     // does what it holds.
@@ -4094,6 +4118,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const style = is.style ? styleRecord(src, is.style) : []
       const moved =
         !!wasPlace &&
+        did(el, "move") &&
         !(
           same(wasPlace.parent, is.place!.parent) &&
           same(wasPlace.before, is.place!.before) &&
@@ -4167,6 +4192,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         : []
     }
     showPublished()
+    // Unwinding may have retired moves that the page superseded.
+    edits = editKinds()
     parents.clear()
     try {
       return els.flatMap(record)

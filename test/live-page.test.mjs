@@ -360,3 +360,16 @@ test("redo does not reclaim a move the page made after undo", async () => {
     assert.deepEqual(await ids(ORDER), ["b", "c", "a"])
   })
 })
+
+test("a sibling move does not revive a move superseded by the page", async () => {
+  await withFrame(async ({ drag, read, changes, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => document.querySelector("#c").before(document.querySelector("#a")))
+    await drag(C, { x: A.x - 30, y: A.y })
+    assert.deepEqual(await ids(ORDER), ["c", "b", "a"])
+    assert.deepEqual(
+      (await changes()).map((entry) => entry.target.id),
+      ["c"],
+    )
+  })
+})
