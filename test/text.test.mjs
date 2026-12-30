@@ -369,3 +369,249 @@ test("words edited after a link was styled keep the link on the page, through un
     },
   )
 })
+
+test("a screenshot preserves live additions and removals alongside edited words", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await read(() =>
+      window.tool.published(async () => {
+        const t = document.querySelector("#t")
+        t.querySelector("code").remove()
+        t.insertAdjacentHTML("beforeend", "<span>live</span>")
+      }),
+    )
+    assert.equal(await html(), BEFORE.replace("faster", "sooner").replace("<code>pnpm</code>", "<span>live</span>"))
+  })
+})
+
+test("reset leaves replacement page text alone after formatting", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("Ship faster with ")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    assert.match(await html(), /<strong>Ship/)
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t").textContent = "Replacement"
+    })
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.equal(await html(), '<p id="t">Replacement</p>')
+  })
+})
+
+test("undoing a mark preserves words the page updated inside it", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t strong").firstChild.data = "sooner"
+    })
+    await changes()
+    assert.equal(await html(), BEFORE.replace("faster", "<strong>sooner</strong>"))
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})
+
+test("reset joins formatted pieces before undoing an earlier text edit", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await select("sooner")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    assert.equal(await html(), BEFORE.replace("faster", "<strong>sooner</strong>"))
+    assert.equal(await read(() => window.tool.published(() => document.querySelector("#t").outerHTML)), BEFORE)
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE)
+  })
+})
+
+test("reset unwraps a mark whose contents the page replaced", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t strong").textContent = "sooner"
+    })
+    assert.equal((await changes()).length, 1)
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})
+
+for (const during of ["redo", "published", "in-place redo", "in-place published"]) {
+  test(`${during} skips split fragments after the page replaces the paragraph`, async () => {
+    await editing(async ({ page, select, read, html }) => {
+      await select("faster")
+      await page.keyboard.press("Control+b")
+      await page.keyboard.press("Enter")
+      assert.match(await html(), /<strong>faster/)
+      await read((mode) => {
+        const replace = () => {
+          const paragraph = document.querySelector("#t")
+          if (mode.startsWith("in-place")) paragraph.firstChild.data = "Replacement"
+          else paragraph.textContent = "Replacement"
+        }
+        if (mode.endsWith("published")) window.tool.published(replace)
+        else {
+          window.tool.undo()
+          replace()
+          window.tool.redo()
+        }
+      }, during)
+      assert.equal(
+        await html(),
+        during.startsWith("in-place")
+          ? BEFORE.replace("Ship faster with ", "Replacement")
+          : '<p id="t">Replacement</p>',
+      )
+    })
+  })
+}
+
+test("reset unwraps children the page appended inside a mark", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => document.querySelector("#t strong").insertAdjacentHTML("beforeend", "<span>live</span>"))
+    await changes()
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "faster<span>live</span>"))
+  })
+})
+
+test("reset preserves live words after typing and formatting in one edit", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await select("sooner")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t strong").firstChild.data = "today"
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "today"))
+  })
+})
+
+test("restoring a split keeps the page's new sibling after the whole sentence", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() =>
+      window.tool.published(() => {
+        document.querySelector("#t").firstChild.after("today")
+      }),
+    )
+    assert.equal(await html(), BEFORE.replace("Ship faster with ", "Ship <strong>faster</strong> with today"))
+  })
+})
+
+for (const mode of ["redo", "published"]) {
+  test(`${mode} skips a stale suffix after formatting the first word`, async () => {
+    await editing(async ({ page, select, read, html }) => {
+      await select("Ship")
+      await page.keyboard.press("Control+b")
+      await page.keyboard.press("Enter")
+      await read((mode) => {
+        const replace = () => {
+          document.querySelector("#t").firstChild.data = "Replacement"
+        }
+        if (mode === "published") window.tool.published(replace)
+        else {
+          window.tool.undo()
+          replace()
+          window.tool.redo()
+        }
+      }, mode)
+      assert.equal(await html(), BEFORE.replace("Ship faster with ", "Replacement"))
+    })
+  })
+}
+
+test("reset joins a split even when the page replaced another formatted branch", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    for (const word of ["faster", "reading"]) {
+      await select(word)
+      await page.keyboard.press("Control+b")
+    }
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t a").textContent = "live"
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("reading", "live"))
+  })
+})
+
+test("joining a split leaves a live sibling before the next word", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelectorAll("#t strong")[1].insertAdjacentHTML("beforebegin", "<span>live</span>")
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("<strong>", "<span>live</span><strong>"))
+  })
+})
+
+test("reset leaves a live sibling between formatted pieces", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t strong").insertAdjacentHTML("beforebegin", "<span>live</span>")
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "<span>live</span>faster"))
+  })
+})
+
+test("reset keeps the page's order of existing siblings after a split", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t a").before(document.querySelector("#t code"))
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("<code>pnpm</code>", "").replace("<a ", "<code>pnpm</code><a "))
+  })
+})
+
+test("redo skips newer edits after the page takes over the same text", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await select("sooner")
+    await page.keyboard.type("today")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.undo()
+      window.tool.undo()
+      document.querySelector("#t").firstChild.data = "Ship sooner with "
+      window.tool.redo()
+      window.tool.redo()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})
