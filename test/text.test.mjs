@@ -401,3 +401,19 @@ test("reset leaves replacement page text alone after formatting", async () => {
     assert.equal(await html(), '<p id="t">Replacement</p>')
   })
 })
+
+test("undoing a mark preserves words the page updated inside it", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t strong").firstChild.data = "sooner"
+    })
+    await changes()
+    assert.equal(await html(), BEFORE.replace("faster", "<strong>sooner</strong>"))
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})

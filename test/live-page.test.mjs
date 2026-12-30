@@ -347,3 +347,16 @@ test("a group nudge starts from the translation the page supplied", async () => 
     assert.equal(await read(() => parseFloat(document.querySelector("#a").style.translate)), 41)
   })
 })
+
+test("redo does not reclaim a move the page made after undo", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => {
+      window.tool.undo()
+      document.querySelector("#row").append(document.querySelector("#a"))
+      window.tool.redo()
+      window.tool.reset()
+    })
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a"])
+  })
+})

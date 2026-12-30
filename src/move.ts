@@ -1004,7 +1004,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       redo: () => {
         if (ignored.has("parent")) return
         if (atSource()) destination()
-        else supersede(el, "parent")
+        else {
+          ignored.add("parent")
+          supersede(el, "parent")
+        }
       },
     })
     if (env.say) {
@@ -1343,6 +1346,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       mark.after(range.extractContents(), ...(tail.firstChild ? [tail] : []))
       if (!mark.firstChild) mark.remove()
     }
+    // A mark splits words into separate nodes. Remember which pieces belong to the same original text.
+    const pieces = new Map<Text, Text[]>()
+    function split(text: Text, at: number) {
+      const tail = text.splitText(at)
+      const group = pieces.get(text) ?? [text]
+      group.splice(group.indexOf(text) + 1, 0, tail)
+      pieces.set(text, group)
+      pieces.set(tail, group)
+      return tail
+    }
     function format(kind: string, href = "", range = current()) {
       if (!range) return
       if (kind === "a" && range.collapsed) {
@@ -1351,10 +1364,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
       if (range.collapsed) return
       const { endContainer: last, endOffset: lastAt } = range
-      if (last.nodeType === 3 && lastAt > 0 && lastAt < (last as Text).length) (last as Text).splitText(lastAt)
+      if (last.nodeType === 3 && lastAt > 0 && lastAt < (last as Text).length) split(last as Text, lastAt)
       const { startContainer: first, startOffset: firstAt } = range
       if (first.nodeType === 3 && firstAt > 0 && firstAt < (first as Text).length)
-        range.setStartBefore((first as Text).splitText(firstAt))
+        range.setStartBefore(split(first as Text, firstAt))
       const texts = textsOf(range)
       if (!texts.length) return
       const off = kind === "a" || on(texts, kind)
@@ -1517,6 +1530,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (!keep || !textOf(el) || el.innerHTML === was) restoreShape(shapeOf(el), beforeShape)
       else {
         const afterShape = shapeOf(el)
+        // Keep unchanged pieces on both sides so undo unwraps the live words even if the page rewrites one.
+        for (const group of new Set(pieces.values())) {
+          const first = group[0]!
+          const live = group.filter((piece) => afterShape.words.has(piece))
+          if (live.length < 2 || live.map((piece) => piece.data).join("") !== beforeShape.words.get(first)) continue
+          for (const kids of beforeShape.parents.values()) {
+            const index = kids.indexOf(first)
+            if (index < 0) continue
+            kids.splice(index, 1, ...live)
+            for (const piece of live) beforeShape.words.set(piece, piece.data)
+            break
+          }
+        }
         const ignoredText = new Set<Node>()
         commit({
           el,
