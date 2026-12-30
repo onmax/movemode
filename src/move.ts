@@ -1361,6 +1361,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     // A mark splits words into separate nodes. Remember which pieces belong to the same original text.
     const pieces = new Map<Text, Text[]>()
+    const insideText = (node: Node, offset: number): node is Text =>
+      node.nodeType === 3 && offset > 0 && offset < (node.nodeValue?.length ?? 0)
     function split(text: Text, at: number) {
       const tail = text.splitText(at)
       const group = pieces.get(text) ?? [text]
@@ -1377,10 +1379,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
       if (range.collapsed) return
       const { endContainer: last, endOffset: lastAt } = range
-      if (last.nodeType === 3 && lastAt > 0 && lastAt < (last as Text).length) split(last as Text, lastAt)
+      if (insideText(last, lastAt)) split(last, lastAt)
       const { startContainer: first, startOffset: firstAt } = range
-      if (first.nodeType === 3 && firstAt > 0 && firstAt < (first as Text).length)
-        range.setStartBefore(split(first as Text, firstAt))
+      if (insideText(first, firstAt)) range.setStartBefore(split(first, firstAt))
       const texts = textsOf(range)
       if (!texts.length) return
       const off = kind === "a" || on(texts, kind)
