@@ -282,15 +282,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     el.getAttribute("style")
     el.removeAttribute("style")
   }
+  const styleFrom = (text: string | null) => {
+    const { style } = doc.createElement("i")
+    style.cssText = text ?? ""
+    return style
+  }
   // Takes an inline style from one state to another. What the page set on the element since, such as an open menu's
   // `display`, isn't the reviewer's, so then only the properties that differ between the two states change.
   function restyle(el: Element, from: string | null, to: string | null) {
     if (el.getAttribute("style") === from) return setAttr(el, to)
-    const [was, is] = [from, to].map((text) => {
-      const { style } = doc.createElement("i")
-      style.cssText = text ?? ""
-      return style
-    }) as [CSSStyleDeclaration, CSSStyleDeclaration]
+    const was = styleFrom(from)
+    const is = styleFrom(to)
     for (const prop of new Set([...was, ...is])) {
       const value = is.getPropertyValue(prop)
       const priority = is.getPropertyPriority(prop)
@@ -934,10 +936,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       styleOf(el).setProperty("display", "none", "important")
     } else {
       const was = removed.get(el) ?? null
-      const { style } = doc.createElement("i")
-      style.cssText = was ?? ""
-      style.setProperty("display", "none", "important")
-      restyle(el, style.cssText, was)
+      const hidden = styleFrom(was)
+      hidden.setProperty("display", "none", "important")
+      restyle(el, hidden.cssText, was)
       removed.delete(el)
     }
   }
