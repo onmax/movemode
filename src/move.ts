@@ -4024,6 +4024,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     let waits = false
     try {
       const result = read()
+      // SAFETY: Optional access handles nullish values, and we check that then is callable before treating result as a promise.
       if (typeof (result as PromiseLike<unknown> | null)?.then !== "function") return result
       waits = true
       // SAFETY: `T` is the promise `read` returned, and this one settles as it does.
