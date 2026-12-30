@@ -295,7 +295,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   // If the page replaces a property, even older edits matching its new value no longer own it.
   function supersede(el: Element, prop: string, through?: Set<string>) {
-    for (const op of [...done, ...undone]) {
+    // During undo the current edit has already been popped. Every redo entry is newer.
+    for (const op of through ? done : [...done, ...undone]) {
       if (op.el === el) op.ignored?.add(prop)
       if (through && op.ignored === through) break
     }
@@ -1218,7 +1219,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
               from.words.has(kid) &&
               to.words.has(kid) &&
               from.words.get(kid) !== to.words.get(kid) &&
-              kid.parentNode !== node &&
+              (kid.parentNode !== node || (kids.length > prior.length && kid.nodeValue !== from.words.get(kid))) &&
               kids.includes(kid),
           )
         ) {

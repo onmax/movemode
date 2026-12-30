@@ -449,7 +449,7 @@ test("reset unwraps a mark whose contents the page replaced", async () => {
   })
 })
 
-for (const during of ["redo", "published"]) {
+for (const during of ["redo", "published", "in-place redo", "in-place published"]) {
   test(`${during} skips split fragments after the page replaces the paragraph`, async () => {
     await editing(async ({ page, select, read, html }) => {
       await select("faster")
@@ -458,16 +458,23 @@ for (const during of ["redo", "published"]) {
       assert.match(await html(), /<strong>faster/)
       await read((mode) => {
         const replace = () => {
-          document.querySelector("#t").textContent = "Replacement"
+          const paragraph = document.querySelector("#t")
+          if (mode.startsWith("in-place")) paragraph.firstChild.data = "Replacement"
+          else paragraph.textContent = "Replacement"
         }
-        if (mode === "published") window.tool.published(replace)
+        if (mode.endsWith("published")) window.tool.published(replace)
         else {
           window.tool.undo()
           replace()
           window.tool.redo()
         }
       }, during)
-      assert.equal(await html(), '<p id="t">Replacement</p>')
+      assert.equal(
+        await html(),
+        during.startsWith("in-place")
+          ? BEFORE.replace("Ship faster with ", "Replacement")
+          : '<p id="t">Replacement</p>',
+      )
     })
   })
 }

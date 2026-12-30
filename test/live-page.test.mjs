@@ -373,3 +373,21 @@ test("a sibling move does not revive a move superseded by the page", async () =>
     )
   })
 })
+
+test("undoing a superseded color keeps the newer color available for redo", async () => {
+  await withFrame(async ({ read }) => {
+    const colors = await read(() => {
+      const a = document.querySelector("#a")
+      window.tool.setStyle(a, "color", "red")
+      a.style.color = "blue"
+      window.tool.setStyle(a, "color", "green")
+      window.tool.undo()
+      window.tool.undo()
+      window.tool.redo()
+      const first = a.style.color
+      window.tool.redo()
+      return [first, a.style.color]
+    })
+    assert.deepEqual(colors, ["blue", "green"])
+  })
+})
