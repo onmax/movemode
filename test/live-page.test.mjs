@@ -406,3 +406,16 @@ test("redo restores a move before a sibling the page appended", async () => {
     assert.deepEqual(await ids(ORDER), ["b", "c", "a", "d"])
   })
 })
+
+test("reset keeps the source anchor added during a published read", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(C, { x: A.x - 30, y: A.y })
+    await read(() => {
+      window.tool.published(() => {
+        document.querySelector("#row").insertAdjacentHTML("beforeend", '<div id="d"></div>')
+      })
+      window.tool.reset()
+    })
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c", "d"])
+  })
+})

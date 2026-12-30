@@ -582,3 +582,36 @@ test("reset leaves a live sibling between formatted pieces", async () => {
     assert.equal(await html(), BEFORE.replace("faster", "<span>live</span>faster"))
   })
 })
+
+test("reset keeps the page's order of existing siblings after a split", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t a").before(document.querySelector("#t code"))
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("<code>pnpm</code>", "").replace("<a ", "<code>pnpm</code><a "))
+  })
+})
+
+test("redo skips newer edits after the page takes over the same text", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await select("sooner")
+    await page.keyboard.type("today")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      window.tool.undo()
+      window.tool.undo()
+      document.querySelector("#t").firstChild.data = "Ship sooner with "
+      window.tool.redo()
+      window.tool.redo()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "sooner"))
+  })
+})

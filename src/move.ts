@@ -1210,7 +1210,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { root: el, parents: new Map(parents), words: new Map(words) }
   }
   type Shape = ReturnType<typeof shapeOf>
-  function restoreShape(from: Shape, to: Shape, ignored?: Set<Node>) {
+  function restoreShape(from: Shape, to: Shape, ignored?: Set<Node>, forward = false) {
     function wordsChanged(kid: CharacterData) {
       return from.words.has(kid) && to.words.has(kid) && from.words.get(kid) !== to.words.get(kid)
     }
@@ -1264,7 +1264,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
       // Replace only the old children still present. Keep the page's additions in their slots and skip removals.
       const known = new Set(prior)
-      const pending = kids.filter((kid) => !known.has(kid) || kid.parentNode === node)
+      // Children common to both snapshots keep the order the live page gave them.
+      const retained = new Set(kids.filter((kid) => known.has(kid)))
+      const live = Array.from(node.childNodes).filter((kid) => retained.has(kid))
+      let cursor = 0
+      const pending = kids
+        .filter((kid) => !known.has(kid) || kid.parentNode === node)
+        .map((kid) => (retained.has(kid) ? live[cursor++]! : kid))
       let index = 0
       const next: ChildNode[] = []
       for (const child of node.childNodes) {
@@ -1288,6 +1294,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (ignored?.has(kid) || from.words.get(kid) === data) continue
       if (ignored && from.words.has(kid) && kid.data !== from.words.get(kid)) {
         ignored.add(kid)
+        if (forward) for (const op of undone) op.ignoredText?.add(kid)
         for (const op of done) {
           op.ignoredText?.add(kid)
           if (op.ignoredText === ignored) break
@@ -1641,7 +1648,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             for (const keepPieces of preserve) keepPieces()
             restoreShape(afterShape, beforeShape, ignoredText)
           },
-          redo: () => restoreShape(beforeShape, afterShape, ignoredText),
+          redo: () => restoreShape(beforeShape, afterShape, ignoredText, true),
         })
         env.say?.("Text changed")
       }
@@ -4061,8 +4068,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const stillPublished = matchesPosition(el)
       return () => {
         if (ignored?.has("parent")) return
-        if (stillPublished()) restore()
-        else if (kind === "move") supersede(el, "parent")
+        if (stillPublished()) {
+          if (rebase) rebase(restore)
+          else restore()
+        } else if (kind === "move") supersede(el, "parent")
       }
     }
     const attr = el.getAttribute("style")
