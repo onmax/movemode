@@ -52,8 +52,11 @@ export type MoveTool = {
   select: (element: Element | null) => void
   /** One entry per changed element, each described against the published page. */
   changes: () => MoveEntry[]
-  /** Show the page as it was published while `read` runs, for a screenshot. */
-  published: <T>(read: () => Promise<T>) => Promise<T>
+  /**
+   * Show the page as it was published while `read` runs, for a screenshot. The edits are back when it returns, or when
+   * the promise it returns settles.
+   */
+  published: <T>(read: () => T) => T
   /** Run geometry through this engine from now on, or in plain JavaScript with `null`. */
   useEngine: (engine: MoveEngine | null) => void
   /**
@@ -89,8 +92,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     batch?: symbol
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
-    undo: () => void
-    redo: () => void
+    undo: () => unknown
+    redo: () => unknown
   }
 
   const doc = document
@@ -261,6 +264,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const glides = new Set<Animation>()
   const done: Op[] = []
   const undone: Op[] = []
+  // While the page shows as published: what puts each edit back, last edit first.
+  let lifted: (() => void)[] | null = null
   const shifts = new WeakMap<Element, Spot & { base: [number, number]; inline: string; hadStyle: boolean }>()
   // Each deleted element, with its style attribute from before, which undo puts back character for character.
   const removed = new WeakMap<Element, string | null>()
@@ -276,6 +281,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     // removing the attribute first would leave style="" behind. Reading it settles that write.
     el.getAttribute("style")
     el.removeAttribute("style")
+  }
+  // Takes an inline style from one state to another. What the page set on the element since, such as an open menu's
+  // `display`, isn't the reviewer's, so then only the properties that differ between the two states change.
+  function restyle(el: Element, from: string | null, to: string | null) {
+    if (el.getAttribute("style") === from) return setAttr(el, to)
+    const [was, is] = [from, to].map((text) => {
+      const { style } = doc.createElement("i")
+      style.cssText = text ?? ""
+      return style
+    }) as [CSSStyleDeclaration, CSSStyleDeclaration]
+    for (const prop of new Set([...was, ...is])) {
+      const value = is.getPropertyValue(prop)
+      const priority = is.getPropertyPriority(prop)
+      if (value !== was.getPropertyValue(prop) || priority !== was.getPropertyPriority(prop))
+        styleOf(el).setProperty(prop, value, priority)
+    }
+    if (to === null && !el.getAttribute("style")) setAttr(el, null)
   }
   const ownsText = (el: Element) => {
     for (let node = el.firstChild; node; node = node.nextSibling)
@@ -844,11 +866,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     put(el, slot.parent, slot.before)
     settle(rects)
+    // An element the page took away since stays away.
     commit({
       el,
       kind: "move",
-      undo: () => put(el, origin.parent, origin.next),
-      redo: () => put(el, slot.parent, slot.before),
+      undo: () => el.isConnected && put(el, origin.parent, origin.next),
+      redo: () => el.isConnected && put(el, slot.parent, slot.before),
     })
     if (env.say) {
       const place = placeOf(el)
@@ -900,8 +923,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({
       el,
       kind: "shift",
-      undo: () => (applyShift(el, from), setAttr(el, before)),
-      redo: () => (applyShift(el, to), setAttr(el, after)),
+      undo: () => (Object.assign(shifts.get(el)!, from), restyle(el, after, before)),
+      redo: () => (Object.assign(shifts.get(el)!, to), restyle(el, before, after)),
     })
     if (landed) env.say?.(`Placed ${to.dx}, ${to.dy} from where it was${to.aligned.length ? ", aligned" : ""}`)
   }
@@ -910,7 +933,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       removed.set(el, el.getAttribute("style"))
       styleOf(el).setProperty("display", "none", "important")
     } else {
-      setAttr(el, removed.get(el) ?? null)
+      const was = removed.get(el) ?? null
+      const { style } = doc.createElement("i")
+      style.cssText = was ?? ""
+      style.setProperty("display", "none", "important")
+      restyle(el, style.cssText, was)
       removed.delete(el)
     }
   }
@@ -1039,29 +1066,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return [Array.from(el.childNodes, walk).join("").replace(/\s+/g, " ").trim().slice(0, 2000), shape] as const
   }
 
+  // The words are edited where they stand, so the page's own nodes and what was recorded on them stay. What undo and
+  // redo hold is the tree as it was: each element's children and each text's words, put back on the same nodes.
+  function shapeOf(el: Element) {
+    const parents = [el, ...el.querySelectorAll("*")].map((node) => [node, Array.from(node.childNodes)] as const)
+    const words = parents.flatMap(([, kids]) =>
+      kids
+        .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
+        .map((kid) => [kid, kid.data] as const),
+    )
+    return () => {
+      for (const [node, kids] of parents)
+        if (kids.length !== node.childNodes.length || kids.some((kid, i) => kid !== node.childNodes[i]))
+          node.replaceChildren(...kids)
+      for (const [kid, data] of words) if (kid.data !== data) kid.data = data
+    }
+  }
   function editText(el: Element) {
     if (!editable(el) || editing) return
     // SAFETY: a page's elements are HTML, SVG or MathML elements, and all three can take focus.
     const host = el as HTMLElement
     const was = el.innerHTML
     const attr = el.getAttribute("contenteditable")
-    // The words are edited where they stand, so the page's own nodes and what was recorded on them stay. What undo and
-    // redo hold is the tree as it was: each element's children and each text's words, put back on the same nodes.
-    const shape = () => {
-      const parents = [el, ...el.querySelectorAll("*")].map((node) => [node, Array.from(node.childNodes)] as const)
-      const words = parents.flatMap(([, kids]) =>
-        kids
-          .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
-          .map((kid) => [kid, kid.data] as const),
-      )
-      return () => {
-        for (const [node, kids] of parents)
-          if (kids.length !== node.childNodes.length || kids.some((kid, i) => kid !== node.childNodes[i]))
-            node.replaceChildren(...kids)
-        for (const [kid, data] of words) if (kid.data !== data) kid.data = data
-      }
-    }
-    const restore = shape()
+    const restore = shapeOf(el)
     const kept = new Set(el.querySelectorAll("*"))
     const hollow = new Set([...kept].filter((node) => !node.firstChild))
     const breaks = getComputedStyle(el).display !== "inline"
@@ -1330,7 +1357,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (keep) tidy()
       if (!keep || !textOf(el) || el.innerHTML === was) restore()
       else {
-        const redo = shape()
+        const redo = shapeOf(el)
         commit({ el, kind: "text", undo: restore, redo })
         env.say?.("Text changed")
       }
@@ -1583,7 +1610,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const i = els.indexOf(el)
       const props = styled.get(el) ?? styled.set(el, new Set()).get(el)!
       props.add(baseOf(prop))
-      commit({ el, kind: "style", undo: () => setAttr(el, before[i]!), redo: () => setAttr(el, after[i]!) })
+      commit({
+        el,
+        kind: "style",
+        undo: () => restyle(el, after[i]!, before[i]!),
+        redo: () => restyle(el, before[i]!, after[i]!),
+      })
     })
     env.say?.(`Changed ${prop}`)
   }
@@ -3074,7 +3106,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     const bases = styled.get(el) ?? styled.set(el, new Set()).get(el)!
     for (const prop of props) bases.add(baseOf(prop))
-    commit({ el, kind: "style", undo: () => setAttr(el, before), redo: () => setAttr(el, after) })
+    commit({ el, kind: "style", undo: () => restyle(el, after, before), redo: () => restyle(el, before, after) })
     env.say?.(`Changed ${[...props].join(", ")}`)
   }
   /** Ctrl or Cmd with Alt and an arrow resizes the selection by 1px, or 10px with Shift, as one undo step. */
@@ -3677,7 +3709,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function replay(source: Op[], destination: Op[], action: "undo" | "redo") {
     finishEdits(true)
-    if (!source.length || drag || marquee) return
+    if (!source.length || drag || marquee || lifted) return
     let op: Op
     do {
       op = source.pop()!
@@ -3731,6 +3763,35 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const px = (n: number) => Math.max(-1_000_000, Math.min(1_000_000, Math.round(n)))
     return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
+  // What is on the page now for one edit, to put back as it is: the page may have changed the element since the edit.
+  function stateOf({ el, kind }: Op) {
+    if (kind === "text") return shapeOf(el)
+    if (kind === "move" || kind === "duplicate") {
+      const { parentNode, nextSibling } = el
+      return () => (parentNode ? put(el, parentNode, nextSibling) : el.remove())
+    }
+    const attr = el.getAttribute("style")
+    const shift = shifts.get(el)
+    const spot = shift && { ...shift }
+    const was = removed.get(el)
+    return () => {
+      setAttr(el, attr)
+      if (shift) Object.assign(shift, spot)
+      if (was !== undefined) removed.set(el, was)
+    }
+  }
+  /** Shows the page as published, until `showEdits()`. */
+  function showPublished() {
+    lifted = []
+    for (const op of done.toReversed()) {
+      lifted.unshift(stateOf(op))
+      op.undo()
+    }
+  }
+  function showEdits() {
+    for (const putBack of lifted ?? []) putBack()
+    lifted = null
+  }
   function changes(): MoveEntry[] {
     finishEdits(true)
     const edits = editKinds()
@@ -3747,7 +3808,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       ),
     ].filter((el) => {
       const copy = twins.get(el)?.copy
-      return !copy || !removed.has(copy)
+      // The page can also take an edited element away, or draw it again, while the reviewer uses it.
+      return el.isConnected && (!copy || !removed.has(copy))
     })
     if (!els.length) return []
     // onChange fires while a drop still glides into place, and the boxes are of where things land. Setting the time,
@@ -3774,8 +3836,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             gone,
             dx: shift?.dx ?? 0,
             dy: shift?.dy ?? 0,
-            aligned: shift?.aligned ?? [],
-            over: shift?.over ?? null,
+            aligned: shift?.aligned.filter(({ to }) => to.isConnected) ?? [],
+            over: shift?.over?.isConnected ? shift.over : null,
           },
         ] as const
       }),
@@ -3804,6 +3866,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const is = now.get(el)!
       const twin = twins.get(el)
       const src = source(el)
+      if (!src.isConnected) return []
       const wasPlace = is.place ? placeOf(src, parents) : null
       const retexted = did(el, "text")
       const wasText = textOf(src, retexted ? 2000 : 200)
@@ -3884,28 +3947,36 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         ? [{ change, element: el }]
         : []
     }
-    for (const op of done.toReversed()) op.undo()
+    showPublished()
     parents.clear()
     try {
       return els.flatMap(record)
     } finally {
-      for (const op of done) op.redo()
+      showEdits()
       scrollTo(at.x, at.y)
       for (const [glide, time] of gliding) glide.currentTime = time
     }
   }
-  async function published<T>(read: () => Promise<T>) {
+  function published<T>(read: () => T): T {
     finishEdits(true)
     for (const glide of glides) glide.finish()
     const at = { x: scrollX, y: scrollY }
-    busy = true
-    for (const op of done.toReversed()) op.undo()
-    try {
-      return await read()
-    } finally {
-      for (const op of done) op.redo()
+    const back = () => {
+      showEdits()
       busy = false
       scrollTo(at.x, at.y)
+    }
+    busy = true
+    showPublished()
+    let waits = false
+    try {
+      const result = read()
+      if (!(result instanceof Promise)) return result
+      waits = true
+      // SAFETY: `T` is the promise `read` returned, and this one settles as it does.
+      return result.finally(back) as T
+    } finally {
+      if (!waits) back()
     }
   }
   function revert(el: Element) {
@@ -3923,7 +3994,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     press = marquee = zone = null
     endDrag(false)
     finishEdits(false)
-    for (const op of done.toReversed()) op.undo()
+    // `published` shows the page put back already, and has nothing left to bring back.
+    if (lifted) lifted = []
+    else for (const op of done.toReversed()) op.undo()
     done.length = undone.length = 0
     peers = []
     selected = hovered = null

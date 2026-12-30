@@ -88,7 +88,7 @@ type MoveTool = {
   revert: (element: Element) => void
   select: (element: Element | null) => void
   changes: () => MoveEntry[]
-  published: <T>(read: () => Promise<T>) => Promise<T>
+  published: <T>(read: () => T) => T
   useEngine: (engine: MoveEngine | null) => void
   setStyle: (element: Element, prop: string, value: string) => void
   styleOf: (element: Element) => Record<string, string>
@@ -98,13 +98,13 @@ type MoveTool = {
 | Method                           | Behavior                                                                                                                                |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `start()`                        | Enables selection and blocks page links and buttons                                                                                     |
-| `stop()`                         | Disables the tool and keeps edits on the page                                                                                           |
+| `stop()`                         | Disables the tool and keeps edits on the page, which then works as normal; `start()` continues from them                                |
 | `undo()`, `redo()`               | Step back or forward; a group drag is one undo step                                                                                     |
 | `reset()`                        | Reverts all changes                                                                                                                     |
 | `revert(element)`                | Reverts one element while keeping other changes                                                                                         |
 | `select(element)`                | Selects an element, or clears selection with `null`                                                                                     |
 | `changes()`                      | One `{ change, element }` entry per changed element                                                                                     |
-| `published(read)`                | Shows the published page while `read` runs, for screenshots                                                                             |
+| `published(read)`                | Shows the published page while `read`, sync or async, runs, for screenshots                                                             |
 | `useEngine(engine)`              | Runs geometry through `engine`, or in JavaScript with `null`                                                                            |
 | `setStyle(element, prop, value)` | Sets one inline CSS property as one undo step; ignores an invalid value or a name that is not lowercase letters and dashes (40 at most) |
 | `styleOf(element)`               | The computed values of the properties the style panel edits                                                                             |

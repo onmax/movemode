@@ -1,0 +1,101 @@
+// A host can stop the tool and leave the edits showing while people use the page: what the page does then is its own.
+import assert from "node:assert/strict"
+import { test } from "vitest"
+import { A, C, withFrame } from "./frame.mjs"
+
+const ORDER = "#row > *"
+
+test("an element the page took away stays away, and the other changes are still read", async () => {
+  await withFrame(async ({ drag, ids, changes, read }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => window.tool.setStyle(document.querySelector("#b"), "color", "red"))
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a"])
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#a").remove()
+    })
+    assert.deepEqual(
+      (await changes()).map((change) => change.target.id),
+      ["b"],
+    )
+    assert.deepEqual(await ids(ORDER), ["b", "c"])
+    await read(() => window.tool.published(() => {}))
+    assert.deepEqual(await ids(ORDER), ["b", "c"])
+    await read(() => window.tool.reset())
+    assert.deepEqual(await ids(ORDER), ["b", "c"])
+    assert.equal(await read(() => document.querySelector("#b").getAttribute("style")), null)
+  })
+})
+
+test("reading the changes leaves what the page added and restyled where it is", async () => {
+  await withFrame(async ({ drag, ids, changes, read }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    const styles = () =>
+      read(() =>
+        Array.from(document.querySelectorAll("#b, #c"), (el) => [el.style.color, el.style.height, el.style.display]),
+      )
+    await read(() => {
+      const [b, c] = document.querySelectorAll("#b, #c")
+      b.style.height = "50px"
+      window.tool.setStyle(b, "color", "red")
+      window.tool.select(c)
+      dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", cancelable: true }))
+      window.tool.stop()
+      // The page adds an element after the one that was moved to the end, and opens something with an inline style.
+      document.querySelector("#row").append(Object.assign(document.createElement("div"), { id: "d" }))
+      b.style.height = "90px"
+    })
+    const used = await styles()
+    assert.deepEqual(used, [
+      ["red", "90px", ""],
+      ["", "", "none"],
+    ])
+    assert.equal((await changes()).length, 3)
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a", "d"])
+    assert.deepEqual(await styles(), used)
+
+    // Undo and reset take back the reviewer's property and leave the page's.
+    await read(() => window.tool.reset())
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c", "d"])
+    assert.deepEqual(await styles(), [
+      ["", "90px", ""],
+      ["", "", ""],
+    ])
+  })
+})
+
+test("published() with a plain function has the edits back when it returns", async () => {
+  await withFrame(async ({ drag, read }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    const row = `Array.from(document.querySelectorAll("#row > *"), (el) => el.id).join("")`
+    assert.deepEqual(await read(`[window.tool.published(() => ${row}), ${row}]`), ["abc", "bca"])
+    assert.deepEqual(
+      await read(
+        `(() => { try { window.tool.published(() => { throw new Error("no") }) } catch { return ${row} } })()`,
+      ),
+      "bca",
+    )
+  })
+})
+
+test("reset() while the page shows as published leaves it published", async () => {
+  await withFrame(async ({ page, ids, changes, read }) => {
+    await read(() => {
+      const b = document.querySelector("#b")
+      b.style.height = "50px"
+      window.tool.select(b)
+    })
+    await page.mouse.click(A.x, A.y)
+    await read(() => {
+      window.tool.select(document.querySelector("#b"))
+      dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", cancelable: true }))
+      window.shown = window.tool.published(() => new Promise((resolve) => (window.finish = resolve)))
+      window.tool.reset()
+      window.finish()
+      return window.shown
+    })
+    assert.equal(await read(() => document.querySelector("#b").getAttribute("style")), "height: 50px;")
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c"])
+    assert.deepEqual(await changes(), [])
+  })
+})
