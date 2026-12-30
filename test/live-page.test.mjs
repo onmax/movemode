@@ -99,3 +99,59 @@ test("reset() while the page shows as published leaves it published", async () =
     assert.deepEqual(await changes(), [])
   })
 })
+
+test("reverting a style leaves a moved sibling before the page's new child", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await read(() => {
+      const b = document.querySelector("#b")
+      window.tool.setStyle(b, "color", "red")
+      window.tool.stop()
+      document.querySelector("#row").insertAdjacentHTML("beforeend", '<div id="d"></div>')
+      window.tool.revert(b)
+    })
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a", "d"])
+  })
+})
+
+test("overlapping screenshots share the published page and changes still measures the edits", async () => {
+  await withFrame(async ({ read }) => {
+    assert.deepEqual(
+      await read(async () => {
+        const b = document.querySelector("#b")
+        const tool = window.tool
+        tool.setStyle(b, "color", "red")
+        let finish
+        const first = tool.published(() => new Promise((resolve) => (finish = resolve)))
+        const second = tool.published(async () => {
+          const count = tool.changes().length
+          finish()
+          await first
+          return [count, b.style.color]
+        })
+        return [await second, b.style.color]
+      }),
+      [[1, ""], "red"],
+    )
+  })
+})
+
+test("a screenshot leaves live removals and unrelated styles alone", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    assert.deepEqual(
+      await read(async () => {
+        const b = document.querySelector("#b")
+        window.tool.setStyle(b, "color", "red")
+        await window.tool.published(async () => {
+          await Promise.resolve()
+          document.querySelector("#a").remove()
+          b.style.height = "90px"
+        })
+        return [b.style.color, b.style.height]
+      }),
+      ["red", "90px"],
+    )
+    assert.deepEqual(await ids(ORDER), ["b", "c"])
+  })
+})

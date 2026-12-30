@@ -260,7 +260,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let frame = 0
   let scroller = 0
   let rev = 0
-  let busy = false
+  let busy = 0
   const glides = new Set<Animation>()
   const done: Op[] = []
   const undone: Op[] = []
@@ -3765,18 +3765,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
   // What is on the page now for one edit, to put back as it is: the page may have changed the element since the edit.
-  function stateOf({ el, kind }: Op) {
-    if (kind === "text") return shapeOf(el)
+  function liftEdit({ el, kind, undo: takeBack }: Op) {
+    if (kind === "text") {
+      const restore = shapeOf(el)
+      takeBack()
+      return restore
+    }
     if (kind === "move" || kind === "duplicate") {
       const { parentNode, nextSibling } = el
-      return () => (parentNode ? put(el, parentNode, nextSibling) : el.remove())
+      takeBack()
+      return () => {
+        if (kind === "move" && !el.isConnected) return
+        if (parentNode) put(el, parentNode, nextSibling)
+        else el.remove()
+      }
     }
     const attr = el.getAttribute("style")
     const shift = shifts.get(el)
     const spot = shift && { ...shift }
     const was = removed.get(el)
+    takeBack()
+    const publishedAttr = el.getAttribute("style")
     return () => {
-      setAttr(el, attr)
+      restyle(el, publishedAttr, attr)
       if (shift) Object.assign(shift, spot)
       if (was !== undefined) removed.set(el, was)
     }
@@ -3784,16 +3795,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   /** Shows the page as published, until `showEdits()`. */
   function showPublished() {
     lifted = []
-    for (const op of done.toReversed()) {
-      lifted.unshift(stateOf(op))
-      op.undo()
-    }
+    for (const op of done.toReversed()) lifted.unshift(liftEdit(op))
   }
   function showEdits() {
     for (const putBack of lifted ?? []) putBack()
     lifted = null
   }
   function changes(): MoveEntry[] {
+    // Measure the edited page even when a screenshot is waiting, then resume the screenshot.
+    if (!lifted) return measureChanges()
+    showEdits()
+    try {
+      return measureChanges()
+    } finally {
+      showPublished()
+    }
+  }
+  function measureChanges(): MoveEntry[] {
     finishEdits(true)
     const edits = editKinds()
     const did = (el: Element, kind: Op["kind"]) => edits.get(el)?.has(kind) || !!twins.get(el)?.kinds.has(kind)
@@ -3963,12 +3981,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     for (const glide of glides) glide.finish()
     const at = { x: scrollX, y: scrollY }
     const back = () => {
-      showEdits()
-      busy = false
+      if (--busy === 0) showEdits()
       scrollTo(at.x, at.y)
     }
-    busy = true
-    showPublished()
+    if (busy++ === 0) showPublished()
     let waits = false
     try {
       const result = read()
@@ -3981,14 +3997,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   function revert(el: Element) {
-    for (const op of done.toReversed()) op.undo()
+    if (lifted) return
     // Putting a copy back takes it off the page with everything done inside it.
     const rest = done.filter((op) => op.el !== el && twins.get(op.el)?.copy !== el)
+    const keep = new Set(rest)
+    for (const op of done.toReversed()) if (!keep.has(op)) op.undo()
     done.length = undone.length = 0
-    for (const op of rest) {
-      op.redo()
-      done.push(op)
-    }
+    for (const op of rest) done.push(op)
     historyChanged()
   }
   function reset() {
