@@ -490,3 +490,54 @@ test("reset unwraps children the page appended inside a mark", async () => {
     assert.equal(await html(), BEFORE.replace("faster", "faster<span>live</span>"))
   })
 })
+
+test("reset preserves live words after typing and formatting in one edit", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await select("sooner")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t strong").firstChild.data = "today"
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "today"))
+  })
+})
+
+test("restoring a split keeps the page's new sibling after the whole sentence", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() =>
+      window.tool.published(() => {
+        document.querySelector("#t").firstChild.after("today")
+      }),
+    )
+    assert.equal(await html(), BEFORE.replace("Ship faster with ", "Ship <strong>faster</strong> with today"))
+  })
+})
+
+for (const mode of ["redo", "published"]) {
+  test(`${mode} skips a stale suffix after formatting the first word`, async () => {
+    await editing(async ({ page, select, read, html }) => {
+      await select("Ship")
+      await page.keyboard.press("Control+b")
+      await page.keyboard.press("Enter")
+      await read((mode) => {
+        const replace = () => {
+          document.querySelector("#t").firstChild.data = "Replacement"
+        }
+        if (mode === "published") window.tool.published(replace)
+        else {
+          window.tool.undo()
+          replace()
+          window.tool.redo()
+        }
+      }, mode)
+      assert.equal(await html(), BEFORE.replace("Ship faster with ", "Replacement"))
+    })
+  })
+}

@@ -1219,8 +1219,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
               from.words.has(kid) &&
               to.words.has(kid) &&
               from.words.get(kid) !== to.words.get(kid) &&
-              (kid.parentNode !== node || (kids.length > prior.length && kid.nodeValue !== from.words.get(kid))) &&
-              kids.includes(kid),
+              (kid.parentNode !== node || (kids.length > prior.length && kid.nodeValue !== from.words.get(kid))),
           )
         ) {
           ignored.add(from.root)
@@ -1261,7 +1260,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       for (const child of node.childNodes) {
         if (!known.has(child)) {
           if (!pending.includes(child)) next.push(child)
-        } else if (index < pending.length) next.push(pending[index++]!)
+        } else if (index < pending.length) {
+          next.push(pending[index++]!)
+          // A single text node can expand into a prefix, a mark and a suffix in the same slot.
+          if (from.words.has(child) && to.words.has(child) && from.words.get(child) !== to.words.get(child)) {
+            while (index < pending.length && !known.has(pending[index]!)) next.push(pending[index++]!)
+          }
+        }
       }
       next.push(...pending.slice(index))
       if (next.length !== node.childNodes.length || next.some((kid, i) => kid !== node.childNodes[i]))
@@ -1571,7 +1576,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         for (const group of new Set(pieces.values())) {
           const first = group[0]!
           const live = group.filter((piece) => afterShape.words.has(piece))
-          if (live.length < 2 || live.map((piece) => piece.data).join("") !== beforeShape.words.get(first)) continue
+          if (live.length < 2) continue
           for (const kids of beforeShape.parents.values()) {
             const index = kids.indexOf(first)
             if (index < 0) continue
