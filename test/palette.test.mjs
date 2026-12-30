@@ -172,17 +172,24 @@ test("hidden elements leave room for visible colors and revealing one refreshes 
 test("on a page of thousands of elements the palette reads the styles of 1,500 at most, and only once", async () => {
   const html = PAGE.replace("</body>", `<div>${'<b style="color:#123456">x</b>'.repeat(5000)}</div></body>`)
   await styling(async ({ page, read }) => {
-    await read(() => {
-      const native = window.getComputedStyle
-      window.reads = 0
-      window.getComputedStyle = (el, pseudo) => (window.reads++, native(el, pseudo))
-    })
-    await open(page, "Background color")
-    const first = await read(() => window.reads)
+    // Count only the synchronous palette scan, excluding pointer movement and animation frames.
+    const openAndCount = () =>
+      read(() => {
+        const native = window.getComputedStyle
+        let reads = 0
+        window.getComputedStyle = (el, pseudo) => (reads++, native(el, pseudo))
+        try {
+          document.querySelector("my-review").shadowRoot.querySelector("[aria-label='Background color picker']").click()
+          return reads
+        } finally {
+          window.getComputedStyle = native
+        }
+      })
+    const first = await openAndCount()
     assert.ok(first > 1000 && first <= 1502, `${first} reads`)
     await page.keyboard.press("Escape")
-    await open(page, "Background color")
-    assert.ok((await read(() => window.reads)) - first < 50, "the second opening reads the page from the cache")
+    assert.ok((await openAndCount()) < 50, "the second opening reads the page from the cache")
+    await palette(page, "Background color").waitFor()
   }, html)
 })
 

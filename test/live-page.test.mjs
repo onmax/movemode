@@ -1,7 +1,7 @@
 // A host can stop the tool and leave the edits showing while people use the page: what the page does then is its own.
 import assert from "node:assert/strict"
 import { test } from "vitest"
-import { A, C, withFrame } from "./frame.mjs"
+import { A, ABS, C, withFrame } from "./frame.mjs"
 
 const ORDER = "#row > *"
 
@@ -251,7 +251,7 @@ test("a screenshot restores a move before the next surviving sibling", async () 
 
 test("a page translation and a restored element supersede shifts and deletions", async () => {
   await withFrame(async ({ read, changes, page }) => {
-    await read(() => window.tool.select(document.querySelector("#abs")))
+    await page.mouse.click(ABS.x, ABS.y)
     await page.keyboard.press("ArrowRight")
     await read(() => window.tool.select(document.querySelector("#b")))
     await page.keyboard.press("Backspace")
@@ -294,8 +294,9 @@ test("a new reviewer color survives a read after the page replaced an older edit
 
 test("an explicit reviewer translation can replace a nudge and reset with it", async () => {
   await withFrame(async ({ read, changes, page }) => {
-    await read(() => window.tool.select(document.querySelector("#abs")))
+    await page.mouse.click(ABS.x, ABS.y)
     await page.keyboard.press("ArrowRight")
+    assert.equal((await changes())[0].shift.dx, 1)
     await read(() => window.tool.setStyle(document.querySelector("#abs"), "translate", "40px"))
     assert.equal((await changes()).length, 1)
     assert.equal(await read(() => document.querySelector("#abs").style.translate), "40px")
