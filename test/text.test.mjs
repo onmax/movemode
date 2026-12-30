@@ -448,3 +448,38 @@ test("reset unwraps a mark whose contents the page replaced", async () => {
     assert.equal(await html(), BEFORE.replace("faster", "sooner"))
   })
 })
+
+for (const during of ["redo", "published"]) {
+  test(`${during} skips split fragments after the page replaces the paragraph`, async () => {
+    await editing(async ({ page, select, read, html }) => {
+      await select("faster")
+      await page.keyboard.press("Control+b")
+      await page.keyboard.press("Enter")
+      assert.match(await html(), /<strong>faster/)
+      await read((mode) => {
+        const replace = () => {
+          document.querySelector("#t").textContent = "Replacement"
+        }
+        if (mode === "published") window.tool.published(replace)
+        else {
+          window.tool.undo()
+          replace()
+          window.tool.redo()
+        }
+      }, during)
+      assert.equal(await html(), '<p id="t">Replacement</p>')
+    })
+  })
+}
+
+test("reset unwraps children the page appended inside a mark", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => document.querySelector("#t strong").insertAdjacentHTML("beforeend", "<span>live</span>"))
+    await changes()
+    await read(() => window.tool.reset())
+    assert.equal(await html(), BEFORE.replace("faster", "faster<span>live</span>"))
+  })
+})

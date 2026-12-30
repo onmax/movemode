@@ -1210,8 +1210,28 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (ignored) {
       for (const [node, prior] of from.parents) {
         const kids = to.parents.get(node)
+        // Replaying a split requires the original, joined text still to be in place.
+        if (
+          kids &&
+          prior.some(
+            (kid) =>
+              from.words.has(kid) &&
+              to.words.has(kid) &&
+              from.words.get(kid) !== to.words.get(kid) &&
+              kid.parentNode !== node &&
+              kids.includes(kid),
+          )
+        ) {
+          ignored.add(from.root)
+          break
+        }
         // The mark belongs to the reviewer, but the page may have replaced its contents.
-        if (!kids && from.root.contains(node) && prior.length === 1 && prior[0]!.parentNode !== node) {
+        if (
+          !kids &&
+          from.root.contains(node) &&
+          prior.length === 1 &&
+          (node.childNodes.length !== 1 || prior[0]!.parentNode !== node)
+        ) {
           const replacements = Array.from(node.childNodes)
           for (const siblings of to.parents.values()) {
             const index = siblings.indexOf(prior[0]!)
@@ -1556,7 +1576,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
             if (index < 0) continue
             preserve.push(() => {
               if (beforeShape.words.get(first) === afterShape.words.get(first)) return
-              if (live.every((piece) => piece.data === afterShape.words.get(piece) && el.contains(piece))) return
+              if (
+                live.every((piece) => {
+                  const parent = piece.parentElement
+                  return (
+                    piece.data === afterShape.words.get(piece) &&
+                    el.contains(piece) &&
+                    parent &&
+                    (beforeShape.parents.has(parent) ||
+                      parent.childNodes.length === afterShape.parents.get(parent)?.length)
+                  )
+                })
+              )
+                return
               const at = kids.indexOf(first)
               if (at < 0) return
               kids.splice(at, 1, ...live)
