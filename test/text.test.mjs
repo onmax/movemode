@@ -569,3 +569,16 @@ test("joining a split leaves a live sibling before the next word", async () => {
     assert.equal(await html(), BEFORE.replace("<strong>", "<span>live</span><strong>"))
   })
 })
+
+test("reset leaves a live sibling between formatted pieces", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    await read(() => {
+      document.querySelector("#t strong").insertAdjacentHTML("beforebegin", "<span>live</span>")
+      window.tool.reset()
+    })
+    assert.equal(await html(), BEFORE.replace("faster", "<span>live</span>faster"))
+  })
+})

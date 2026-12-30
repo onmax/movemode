@@ -1258,7 +1258,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
     }
     for (const [node, kids] of to.parents) {
-      if (ignored?.has(node)) continue
+      // A detached mark must not pull a live child out of a branch the page replaced.
+      if (ignored && (ignored.has(node) || kids.some((kid) => ignored.has(kid) && kid.parentNode !== node))) continue
       const prior = from.parents.get(node) ?? []
       if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
       // Replace only the old children still present. Keep the page's additions in their slots and skip removals.
@@ -1588,12 +1589,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           const first = group[0]!
           const live = group.filter((piece) => afterShape.words.has(piece))
           if (live.length < 2) continue
-          for (const kids of beforeShape.parents.values()) {
+          for (const [container, kids] of beforeShape.parents) {
             const index = kids.indexOf(first)
             if (index < 0) continue
+            // Only join pieces that still occupy consecutive slots, including their formatting marks.
+            const slots = new Set(
+              live.map((piece) => {
+                let slot: Node = piece
+                while (slot.parentNode && slot.parentNode !== container) slot = slot.parentNode
+                return slot
+              }),
+            )
+            const consecutive = () => {
+              let previous: Node | undefined
+              for (const slot of slots) {
+                if (slot.parentNode !== container || (previous && previous.nextSibling !== slot)) return false
+                previous = slot
+              }
+              return true
+            }
             preserve.push(() => {
               if (beforeShape.words.get(first) === afterShape.words.get(first)) return
               if (
+                consecutive() &&
                 live.every((piece) => {
                   const parent = piece.parentElement
                   return (
