@@ -219,9 +219,10 @@ test("the page can replace a reviewed property before or during a screenshot", a
       const b = document.querySelector("#b")
       const c = document.querySelector("#c")
       window.tool.setStyle(b, "color", "red")
+      window.tool.setStyle(b, "color", "purple")
       window.tool.setStyle(c, "color", "red")
       window.tool.stop()
-      b.style.color = "blue"
+      b.style.color = "red"
       window.tool.published(() => {
         c.style.setProperty("color", "green", "important")
       })
@@ -229,7 +230,7 @@ test("the page can replace a reviewed property before or during a screenshot", a
     assert.deepEqual(await changes(), [])
     await read(() => window.tool.reset())
     assert.deepEqual(await read(() => Array.from(document.querySelectorAll("#b, #c"), (el) => el.style.color)), [
-      "blue",
+      "red",
       "green",
     ])
   })
@@ -245,5 +246,31 @@ test("a screenshot restores a move before the next surviving sibling", async () 
     assert.deepEqual(await ids(ORDER), ["b", "c"])
     await read(() => window.tool.redo())
     assert.deepEqual(await ids(ORDER), ["c", "b"])
+  })
+})
+
+test("a page translation and a restored element supersede shifts and deletions", async () => {
+  await withFrame(async ({ read, changes, page }) => {
+    await read(() => window.tool.select(document.querySelector("#abs")))
+    await page.keyboard.press("ArrowRight")
+    await read(() => window.tool.select(document.querySelector("#b")))
+    await page.keyboard.press("Backspace")
+    assert.equal((await changes()).length, 2)
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#abs").style.translate = "40px"
+      document.querySelector("#b").style.display = "block"
+    })
+    assert.deepEqual(await changes(), [])
+    await read(() => {
+      window.tool.start()
+      window.tool.select(document.querySelector("#abs"))
+    })
+    await page.keyboard.press("ArrowRight")
+    assert.equal((await changes())[0].shift.dx, 1)
+    assert.equal(await read(() => parseFloat(document.querySelector("#abs").style.translate)), 41)
+    await read(() => window.tool.reset())
+    assert.equal(await read(() => document.querySelector("#abs").style.translate), "40px")
+    assert.equal(await read(() => document.querySelector("#b").style.display), "block")
   })
 })

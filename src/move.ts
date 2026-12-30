@@ -92,6 +92,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     batch?: symbol
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
+    ignored?: Set<string>
     rebase?: () => void
     undo: () => unknown
     redo: () => unknown
@@ -267,7 +268,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   const undone: Op[] = []
   // While the page shows as published: what puts each edit back, last edit first.
   let lifted: (() => void)[] | null = null
-  const shifts = new WeakMap<Element, Spot & { base: [number, number]; inline: string; hadStyle: boolean }>()
+  const shifts = new WeakMap<
+    Element,
+    Spot & { base: [number, number]; inline: string; expected: string; priority: string; hadStyle: boolean }
+  >()
   // Each deleted element, with its style attribute from before, which undo puts back character for character.
   const removed = new WeakMap<Element, string | null>()
   // Each node of a copy, with the published element it copies, the copy that holds it, and the kinds of edit the node
@@ -288,25 +292,67 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     style.cssText = text ?? ""
     return style
   }
-  // Takes an inline style from one state to another. What the page set on the element since, such as an open menu's
-  // `display`, isn't the reviewer's, so then only the properties that differ between the two states change.
-  function restyle(el: Element, from: string | null, to: string | null) {
-    if (el.getAttribute("style") === from) return setAttr(el, to)
+  // If the page replaces a property, even older edits matching its new value no longer own it.
+  function supersede(el: Element, prop: string) {
+    for (const op of [...done, ...undone]) if (op.el === el) op.ignored?.add(prop)
+    if (prop === "translate") shifts.delete(el)
+    if (prop === "display") removed.delete(el)
+  }
+  function reconcile(el: Element) {
+    const live = styleOf(el)
+    const shift = shifts.get(el)
+    if (shift && (live.translate !== shift.expected || live.getPropertyPriority("translate") !== shift.priority))
+      supersede(el, "translate")
+    if (removed.has(el) && (live.display !== "none" || live.getPropertyPriority("display") !== "important"))
+      supersede(el, "display")
+  }
+  function restyle(el: Element, from: string | null, to: string | null, ignored?: Set<string>) {
+    if (from === to) return
+    if (!ignored?.size && el.getAttribute("style") === from) return setAttr(el, to)
     const was = styleFrom(from)
     const is = styleFrom(to)
     const live = styleOf(el)
     for (const prop of new Set([...was, ...is])) {
-      if (
-        live.getPropertyValue(prop) !== was.getPropertyValue(prop) ||
-        live.getPropertyPriority(prop) !== was.getPropertyPriority(prop)
-      )
-        continue
-      const value = is.getPropertyValue(prop)
-      const priority = is.getPropertyPriority(prop)
-      if (value !== was.getPropertyValue(prop) || priority !== was.getPropertyPriority(prop))
-        live.setProperty(prop, value, priority)
+      if (ignored?.has(prop)) continue
+      const value = was.getPropertyValue(prop)
+      const priority = was.getPropertyPriority(prop)
+      if (value === is.getPropertyValue(prop) && priority === is.getPropertyPriority(prop)) continue
+      if (live.getPropertyValue(prop) !== value || live.getPropertyPriority(prop) !== priority) {
+        ignored?.add(prop)
+        supersede(el, prop)
+      } else live.setProperty(prop, is.getPropertyValue(prop), is.getPropertyPriority(prop))
     }
     if (to === null && !el.getAttribute("style")) setAttr(el, null)
+  }
+  function recordStyle(
+    el: Element,
+    before: string | null,
+    after: string | null,
+    shift?: { from: Spot; to: Spot },
+    deletion = false,
+  ) {
+    const ignored = new Set<string>()
+    const apply = (forward: boolean) => {
+      restyle(el, forward ? before : after, forward ? after : before, ignored)
+      if (shift && !ignored.has("translate")) {
+        const live = styleOf(el)
+        Object.assign(shifts.get(el)!, forward ? shift.to : shift.from, {
+          expected: live.translate,
+          priority: live.getPropertyPriority("translate"),
+        })
+      }
+      if (deletion && !ignored.has("display")) {
+        if (forward) removed.set(el, before)
+        else removed.delete(el)
+      }
+    }
+    commit({
+      el,
+      ignored,
+      kind: shift ? "shift" : deletion ? "remove" : "style",
+      undo: () => apply(false),
+      redo: () => apply(true),
+    })
   }
   const ownsText = (el: Element) => {
     for (let node = el.firstChild; node; node = node.nextSibling)
@@ -866,12 +912,12 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   // Keep fallback anchors in case the page removes the immediate sibling.
-  function rememberPosition(el: Element) {
+  function rememberPosition(el: Element, copy = false) {
     const parent = el.parentNode
     const following: Node[] = []
     for (let node = el.nextSibling; node; node = node.nextSibling) following.push(node)
     return () => {
-      if (el.isConnected && parent?.isConnected)
+      if ((copy || el.isConnected) && parent?.isConnected)
         put(el, parent, following.find((node) => node.parentNode === parent) ?? null)
     }
   }
@@ -915,6 +961,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         ...spot,
         base: base ?? translateOf(el),
         inline: styleOf(el).translate,
+        expected: "",
+        priority: "",
         hadStyle: el.hasAttribute("style"),
       }
       shifts.set(el, shift)
@@ -922,6 +970,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     Object.assign(shift, spot)
     const { dx, dy } = spot
     styleOf(el).translate = dx || dy ? `${shift.base[0] + dx}px ${shift.base[1] + dy}px` : shift.inline
+    shift.expected = styleOf(el).translate
+    shift.priority = styleOf(el).getPropertyPriority("translate")
     if (!dx && !dy && !shift.hadStyle && el.getAttribute("style") === "") el.removeAttribute("style")
   }
   function shiftBy(
@@ -932,6 +982,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     landed?: { aligned: Guide[]; over: Element | null },
   ) {
     if (!dx && !dy) return
+    reconcile(el)
     const was = shifts.get(el)
     const from: Spot = { dx: was?.dx ?? 0, dy: was?.dy ?? 0, aligned: was?.aligned ?? [], over: was?.over ?? null }
     const to: Spot = {
@@ -943,30 +994,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const before = el.getAttribute("style")
     applyShift(el, to, base)
     const after = el.getAttribute("style")
-    commit({
-      el,
-      kind: "shift",
-      undo: () => (Object.assign(shifts.get(el)!, from), restyle(el, after, before)),
-      redo: () => (Object.assign(shifts.get(el)!, to), restyle(el, before, after)),
-    })
+    recordStyle(el, before, after, { from, to })
     if (landed) env.say?.(`Placed ${to.dx}, ${to.dy} from where it was${to.aligned.length ? ", aligned" : ""}`)
   }
-  function hide(el: Element, on: boolean) {
-    if (on) {
-      removed.set(el, el.getAttribute("style"))
-      styleOf(el).setProperty("display", "none", "important")
-    } else {
-      const was = removed.get(el) ?? null
-      const hidden = styleFrom(was)
-      hidden.setProperty("display", "none", "important")
-      restyle(el, hidden.cssText, was)
-      removed.delete(el)
-    }
-  }
   function remove(el: Element) {
-    hide(el, true)
+    const before = el.getAttribute("style")
+    removed.set(el, before)
+    styleOf(el).setProperty("display", "none", "important")
     if (selected === el) selected = null
-    commit({ el, kind: "remove", undo: () => hide(el, false), redo: () => hide(el, true) })
+    recordStyle(el, before, el.getAttribute("style"), undefined, true)
     env.say?.(`Deleted ${nameOf(el)}`)
   }
   function editKinds() {
@@ -1030,10 +1066,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return copy
   }
   function keepCopy(copy: Element) {
-    const at = { parent: copy.parentNode!, next: copy.nextSibling }
-    commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: () => put(copy, at.parent, at.next) })
+    commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: rememberPosition(copy, true) })
   }
   function duplicate(items: Element[]) {
+    for (const { el } of done) reconcile(el)
     const edits = editKinds()
     const rects = new Map<Element, DOMRect>()
     if (!still())
@@ -1654,12 +1690,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const i = els.indexOf(el)
       const props = styled.get(el) ?? styled.set(el, new Set()).get(el)!
       props.add(baseOf(prop))
-      commit({
-        el,
-        kind: "style",
-        undo: () => restyle(el, after[i]!, before[i]!),
-        redo: () => restyle(el, before[i]!, after[i]!),
-      })
+      recordStyle(el, before[i]!, after[i]!)
     })
     env.say?.(`Changed ${prop}`)
   }
@@ -3150,7 +3181,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     const bases = styled.get(el) ?? styled.set(el, new Set()).get(el)!
     for (const prop of props) bases.add(baseOf(prop))
-    commit({ el, kind: "style", undo: () => restyle(el, after, before), redo: () => restyle(el, before, after) })
+    recordStyle(el, before, after)
     env.say?.(`Changed ${[...props].join(", ")}`)
   }
   /** Ctrl or Cmd with Alt and an arrow resizes the selection by 1px, or 10px with Shift, as one undo step. */
@@ -3308,6 +3339,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         drag.members = [selected!, ...peers].map(dragMember)
       } else {
         for (const { el, attr } of drag.members) setAttr(el, attr)
+        for (const { el } of done) reconcile(el)
         const edits = editKinds()
         drag.members = drag.members.map(({ el }) => dragMember(copyOf(el, edits, true)))
       }
@@ -3808,24 +3840,19 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
   // What is on the page now for one edit, to put back as it is: the page may have changed the element since the edit.
-  function liftEdit({ el, kind, undo: takeBack }: Op) {
+  function liftEdit({ el, kind, ignored, undo: takeBack }: Op) {
     if (kind === "text") {
       const restore = shapeOf(el)
       takeBack()
       const publishedShape = shapeOf(el)
       return () => restoreShape(publishedShape, restore)
     }
-    if (kind === "move") {
-      const restore = rememberPosition(el)
+    if (kind === "move" || kind === "duplicate") {
+      const restore = rememberPosition(el, kind === "duplicate")
       takeBack()
-      return restore
-    }
-    if (kind === "duplicate") {
-      const { parentNode, nextSibling } = el
-      takeBack()
+      const publishedParent = el.parentNode
       return () => {
-        if (parentNode) put(el, parentNode, nextSibling)
-        else el.remove()
+        if (el.parentNode === publishedParent) restore()
       }
     }
     const attr = el.getAttribute("style")
@@ -3835,9 +3862,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     takeBack()
     const publishedAttr = el.getAttribute("style")
     return () => {
-      restyle(el, publishedAttr, attr)
+      restyle(el, publishedAttr, attr, ignored)
       if (shift) Object.assign(shift, spot)
-      if (was !== undefined) removed.set(el, was)
+      if (was !== undefined && !ignored?.has("display")) removed.set(el, was)
     }
   }
   /** Shows the page as published, until `showEdits()`. */
@@ -3861,6 +3888,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function measureChanges(): MoveEntry[] {
     finishEdits(true)
+    for (const { el } of done) reconcile(el)
     const edits = editKinds()
     const did = (el: Element, kind: Op["kind"]) => edits.get(el)?.has(kind) || !!twins.get(el)?.kinds.has(kind)
     // A copy also holds what was done inside the element it copies. A deleted copy leaves nothing to make, and neither
@@ -4096,6 +4124,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function start() {
     if (active) return
+    for (const { el } of done) reconcile(el)
     active = true
     surfaceCursor = ""
     card.hidden = nav.hidden = true
