@@ -93,6 +93,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
     ignored?: Set<string>
+    ignoredWords?: Set<CharacterData>
     rebase?: () => void
     undo: () => unknown
     redo: () => unknown
@@ -293,8 +294,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return style
   }
   // If the page replaces a property, even older edits matching its new value no longer own it.
-  function supersede(el: Element, prop: string) {
-    for (const op of [...done, ...undone]) if (op.el === el) op.ignored?.add(prop)
+  function supersede(el: Element, prop: string, through?: Set<string>) {
+    for (const op of [...done, ...undone]) {
+      if (op.el === el) op.ignored?.add(prop)
+      if (through && op.ignored === through) break
+    }
     if (prop === "translate") shifts.delete(el)
     if (prop === "display") removed.delete(el)
   }
@@ -306,7 +310,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (removed.has(el) && (live.display !== "none" || live.getPropertyPriority("display") !== "important"))
       supersede(el, "display")
   }
-  function restyle(el: Element, from: string | null, to: string | null, ignored?: Set<string>) {
+  function restyle(el: Element, from: string | null, to: string | null, ignored?: Set<string>, unwinding = false) {
     if (from === to) return
     if (!ignored?.size && el.getAttribute("style") === from) return setAttr(el, to)
     const was = styleFrom(from)
@@ -319,7 +323,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (value === is.getPropertyValue(prop) && priority === is.getPropertyPriority(prop)) continue
       if (live.getPropertyValue(prop) !== value || live.getPropertyPriority(prop) !== priority) {
         ignored?.add(prop)
-        supersede(el, prop)
+        supersede(el, prop, unwinding ? ignored : undefined)
       } else live.setProperty(prop, is.getPropertyValue(prop), is.getPropertyPriority(prop))
     }
     if (to === null && !el.getAttribute("style")) setAttr(el, null)
@@ -332,11 +336,35 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     deletion = false,
   ) {
     const ignored = new Set<string>()
+    // A reviewer can replace a nudge or a deletion with an explicit inline style.
+    const shifted = shift && shifts.get(el)
+    const priorShift = !shift && shifts.get(el)
+    const priorRemoval = !deletion && removed.has(el)
+    const prior = priorShift || priorRemoval ? styleFrom(before) : null
+    const replaces = (prop: string) =>
+      prior &&
+      (prior.getPropertyValue(prop) !== styleOf(el).getPropertyValue(prop) ||
+        prior.getPropertyPriority(prop) !== styleOf(el).getPropertyPriority(prop))
+    const displaced = priorShift && replaces("translate") ? priorShift : null
+    const revealed = priorRemoval && replaces("display") ? removed.get(el) : undefined
+    const update = (forward: boolean) => {
+      if (displaced && !ignored.has("translate")) {
+        if (forward) shifts.delete(el)
+        else shifts.set(el, displaced)
+      }
+      if (revealed !== undefined && !ignored.has("display")) {
+        if (forward) removed.delete(el)
+        else removed.set(el, revealed)
+      }
+    }
+    update(true)
     const apply = (forward: boolean) => {
-      restyle(el, forward ? before : after, forward ? after : before, ignored)
-      if (shift && !ignored.has("translate")) {
+      restyle(el, forward ? before : after, forward ? after : before, ignored, !forward)
+      update(forward)
+      if (shift && shifted && !ignored.has("translate")) {
         const live = styleOf(el)
-        Object.assign(shifts.get(el)!, forward ? shift.to : shift.from, {
+        shifts.set(el, shifted)
+        Object.assign(shifted, forward ? shift.to : shift.from, {
           expected: live.translate,
           priority: live.getPropertyPriority("translate"),
         })
@@ -923,6 +951,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
     let origin = rememberPosition(el)
+    let source = el.parentNode
+    const ignored = new Set<string>()
     const rects = new Map<Element, DOMRect>()
     if (animate && !still()) {
       for (const parent of el.parentElement === slot.parent ? [slot.parent] : [el.parentElement!, slot.parent])
@@ -936,11 +966,24 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({
       el,
       kind: "move",
+      ignored,
       rebase: () => {
-        if (el.isConnected) origin = rememberPosition(el)
+        if (el.isConnected) {
+          origin = rememberPosition(el)
+          source = el.parentNode
+        }
       },
-      undo: () => origin(),
-      redo: destination,
+      undo: () => {
+        if (ignored.has("parent")) return
+        if (el.parentNode === slot.parent) origin()
+        else {
+          ignored.add("parent")
+          supersede(el, "parent", ignored)
+        }
+      },
+      redo: () => {
+        if (!ignored.has("parent") && el.parentNode === source) destination()
+      },
     })
     if (env.say) {
       const place = placeOf(el)
@@ -1136,7 +1179,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { parents: new Map(parents), words: new Map(words) }
   }
   type Shape = ReturnType<typeof shapeOf>
-  function restoreShape(from: Shape, to: Shape) {
+  function restoreShape(from: Shape, to: Shape, ignored?: Set<CharacterData>) {
     for (const [node, kids] of to.parents) {
       const prior = from.parents.get(node) ?? []
       if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
@@ -1154,8 +1197,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (next.length !== node.childNodes.length || next.some((kid, i) => kid !== node.childNodes[i]))
         node.replaceChildren(...next)
     }
-    for (const [kid, data] of to.words)
-      if (kid.data !== data && (!from.words.has(kid) || kid.data === from.words.get(kid))) kid.data = data
+    for (const [kid, data] of to.words) {
+      if (ignored?.has(kid) || from.words.get(kid) === data) continue
+      if (ignored && from.words.has(kid) && kid.data !== from.words.get(kid)) {
+        ignored.add(kid)
+        for (const op of done) {
+          op.ignoredWords?.add(kid)
+          if (op.ignoredWords === ignored) break
+        }
+      } else if (kid.data !== data) kid.data = data
+    }
   }
   function editText(el: Element) {
     if (!editable(el) || editing) return
@@ -1433,11 +1484,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (!keep || !textOf(el) || el.innerHTML === was) restoreShape(shapeOf(el), beforeShape)
       else {
         const afterShape = shapeOf(el)
+        const ignoredWords = new Set<CharacterData>()
         commit({
           el,
           kind: "text",
-          undo: () => restoreShape(afterShape, beforeShape),
-          redo: () => restoreShape(beforeShape, afterShape),
+          ignoredWords,
+          undo: () => restoreShape(afterShape, beforeShape, ignoredWords),
+          redo: () => restoreShape(beforeShape, afterShape, ignoredWords),
         })
         env.say?.("Text changed")
       }
@@ -3840,19 +3893,20 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
   // What is on the page now for one edit, to put back as it is: the page may have changed the element since the edit.
-  function liftEdit({ el, kind, ignored, undo: takeBack }: Op) {
+  function liftEdit({ el, kind, ignored, ignoredWords, undo: takeBack }: Op) {
     if (kind === "text") {
       const restore = shapeOf(el)
       takeBack()
       const publishedShape = shapeOf(el)
-      return () => restoreShape(publishedShape, restore)
+      return () => restoreShape(publishedShape, restore, ignoredWords)
     }
     if (kind === "move" || kind === "duplicate") {
       const restore = rememberPosition(el, kind === "duplicate")
       takeBack()
       const publishedParent = el.parentNode
       return () => {
-        if (el.parentNode === publishedParent) restore()
+        if (kind === "move" && el.parentNode !== publishedParent) supersede(el, "parent")
+        else if (el.parentNode === publishedParent && !ignored?.has("parent")) restore()
       }
     }
     const attr = el.getAttribute("style")
@@ -3863,8 +3917,14 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const publishedAttr = el.getAttribute("style")
     return () => {
       restyle(el, publishedAttr, attr, ignored)
-      if (shift) Object.assign(shift, spot)
-      if (was !== undefined && !ignored?.has("display")) removed.set(el, was)
+      if (!ignored?.has("translate")) {
+        if (shift) shifts.set(el, Object.assign(shift, spot))
+        else shifts.delete(el)
+      }
+      if (!ignored?.has("display")) {
+        if (was !== undefined) removed.set(el, was)
+        else removed.delete(el)
+      }
     }
   }
   /** Shows the page as published, until `showEdits()`. */

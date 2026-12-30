@@ -274,3 +274,42 @@ test("a page translation and a restored element supersede shifts and deletions",
     assert.equal(await read(() => document.querySelector("#b").style.display), "block")
   })
 })
+
+test("a new reviewer color survives a read after the page replaced an older edit", async () => {
+  await withFrame(async ({ read, changes }) => {
+    await read(() => {
+      const a = document.querySelector("#a")
+      window.tool.setStyle(a, "color", "red")
+      window.tool.stop()
+      a.style.color = "blue"
+      window.tool.start()
+      window.tool.setStyle(a, "color", "green")
+    })
+    assert.equal((await changes()).length, 1)
+    assert.equal(await read(() => document.querySelector("#a").style.color), "green")
+    await read(() => window.tool.reset())
+    assert.equal(await read(() => document.querySelector("#a").style.color), "blue")
+  })
+})
+
+test("an explicit reviewer translation can replace a nudge and reset with it", async () => {
+  await withFrame(async ({ read, changes, page }) => {
+    await read(() => window.tool.select(document.querySelector("#abs")))
+    await page.keyboard.press("ArrowRight")
+    await read(() => window.tool.setStyle(document.querySelector("#abs"), "translate", "40px"))
+    assert.equal((await changes()).length, 1)
+    assert.equal(await read(() => document.querySelector("#abs").style.translate), "40px")
+    await read(() => window.tool.reset())
+    assert.equal(await read(() => document.querySelector("#abs").style.translate), "")
+  })
+})
+
+test("a page reparenting during a screenshot supersedes the move through reset", async () => {
+  await withFrame(async ({ drag, read, changes }) => {
+    await drag(A, { x: 160, y: 119 })
+    await read(() => window.tool.published(() => document.body.append(document.querySelector("#a"))))
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.equal(await read(() => document.querySelector("#a").parentElement.tagName), "BODY")
+  })
+})
