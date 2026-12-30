@@ -314,3 +314,36 @@ test("a page reparenting during a screenshot supersedes the move through reset",
     assert.equal(await read(() => document.querySelector("#a").parentElement.tagName), "BODY")
   })
 })
+
+test.each(["stopped", "published"])("a page reorder while %s supersedes a move within the row", async (when) => {
+  await withFrame(async ({ drag, read, ids, changes }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    assert.deepEqual(await ids(ORDER), ["b", "c", "a"])
+    await read((when) => {
+      const reorder = () => document.querySelector("#c").before(document.querySelector("#a"))
+      if (when === "published") window.tool.published(reorder)
+      else {
+        window.tool.stop()
+        reorder()
+      }
+    }, when)
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.deepEqual(await ids(ORDER), ["b", "a", "c"])
+  })
+})
+
+test("a group nudge starts from the translation the page supplied", async () => {
+  await withFrame(async ({ page, read }) => {
+    await page.mouse.click(A.x, A.y)
+    await page.keyboard.down("Shift")
+    await page.mouse.click(C.x, C.y)
+    await page.keyboard.up("Shift")
+    await page.keyboard.press("ArrowRight")
+    await read(() => {
+      document.querySelector("#a").style.translate = "40px"
+    })
+    await page.keyboard.press("ArrowRight")
+    assert.equal(await read(() => parseFloat(document.querySelector("#a").style.translate)), 41)
+  })
+})

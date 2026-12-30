@@ -93,8 +93,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
     ignored?: Set<string>
-    ignoredWords?: Set<CharacterData>
-    rebase?: () => void
+    ignoredText?: Set<Node>
+    rebase?: (restore: () => void) => void
     undo: () => unknown
     redo: () => unknown
   }
@@ -949,9 +949,25 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         put(el, parent, following.find((node) => node.parentNode === parent) ?? null)
     }
   }
+  // New siblings and removed anchors do not change which side of each surviving sibling the element is on.
+  function matchesPosition(el: Element) {
+    const parent = el.parentNode
+    const siblings = new Map<Node, boolean>()
+    for (let node = el.previousSibling; node; node = node.previousSibling) siblings.set(node, false)
+    for (let node = el.nextSibling; node; node = node.nextSibling) siblings.set(node, true)
+    return () => {
+      if (el.parentNode !== parent) return false
+      let following = false
+      for (const node of parent?.childNodes ?? []) {
+        if (node === el) following = true
+        else if (siblings.has(node) && siblings.get(node) !== following) return false
+      }
+      return true
+    }
+  }
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
     let origin = rememberPosition(el)
-    let source = el.parentNode
+    let atSource = matchesPosition(el)
     const ignored = new Set<string>()
     const rects = new Map<Element, DOMRect>()
     if (animate && !still()) {
@@ -960,29 +976,35 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       rects.set(el, from ?? el.getBoundingClientRect())
     }
     put(el, slot.parent, slot.before)
-    const destination = rememberPosition(el)
+    let destination = rememberPosition(el)
+    let atDestination = matchesPosition(el)
     settle(rects)
     // An element the page took away since stays away.
     commit({
       el,
       kind: "move",
       ignored,
-      rebase: () => {
+      rebase: (restore) => {
         if (el.isConnected) {
           origin = rememberPosition(el)
-          source = el.parentNode
+          atSource = matchesPosition(el)
+          restore()
+          destination = rememberPosition(el)
+          atDestination = matchesPosition(el)
         }
       },
       undo: () => {
         if (ignored.has("parent")) return
-        if (el.parentNode === slot.parent) origin()
+        if (atDestination()) origin()
         else {
           ignored.add("parent")
           supersede(el, "parent", ignored)
         }
       },
       redo: () => {
-        if (!ignored.has("parent") && el.parentNode === source) destination()
+        if (ignored.has("parent")) return
+        if (atSource()) destination()
+        else supersede(el, "parent")
       },
     })
     if (env.say) {
@@ -1176,11 +1198,22 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
         .map((kid) => [kid, kid.data] as const),
     )
-    return { parents: new Map(parents), words: new Map(words) }
+    return { root: el, parents: new Map(parents), words: new Map(words) }
   }
   type Shape = ReturnType<typeof shapeOf>
-  function restoreShape(from: Shape, to: Shape, ignored?: Set<CharacterData>) {
+  function restoreShape(from: Shape, to: Shape, ignored?: Set<Node>) {
+    // If the page replaced an edited branch, undo and redo must not rebuild it from detached nodes.
+    if (ignored) {
+      for (const [node, prior] of from.parents) {
+        const kids = to.parents.get(node)
+        if (prior.some((kid) => kid.parentNode !== node && !kids?.includes(kid))) {
+          ignored.add(from.root)
+          break
+        }
+      }
+    }
     for (const [node, kids] of to.parents) {
+      if (ignored?.has(to.root)) break
       const prior = from.parents.get(node) ?? []
       if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
       // Replace only the old children still present. Keep the page's additions in their slots and skip removals.
@@ -1202,8 +1235,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (ignored && from.words.has(kid) && kid.data !== from.words.get(kid)) {
         ignored.add(kid)
         for (const op of done) {
-          op.ignoredWords?.add(kid)
-          if (op.ignoredWords === ignored) break
+          op.ignoredText?.add(kid)
+          if (op.ignoredText === ignored) break
         }
       } else if (kid.data !== data) kid.data = data
     }
@@ -1484,13 +1517,13 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       if (!keep || !textOf(el) || el.innerHTML === was) restoreShape(shapeOf(el), beforeShape)
       else {
         const afterShape = shapeOf(el)
-        const ignoredWords = new Set<CharacterData>()
+        const ignoredText = new Set<Node>()
         commit({
           el,
           kind: "text",
-          ignoredWords,
-          undo: () => restoreShape(afterShape, beforeShape, ignoredWords),
-          redo: () => restoreShape(beforeShape, afterShape, ignoredWords),
+          ignoredText,
+          undo: () => restoreShape(afterShape, beforeShape, ignoredText),
+          redo: () => restoreShape(beforeShape, afterShape, ignoredText),
         })
         env.say?.("Text changed")
       }
@@ -3792,7 +3825,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0
       const by = e.shiftKey ? 10 : 1
       if (peers.length) {
-        const members = [selected, ...peers].map((el) => ({ el, base: shifts.get(el)?.base ?? translateOf(el) }))
+        const members = [selected, ...peers].map((el) => {
+          reconcile(el)
+          return { el, base: shifts.get(el)?.base ?? translateOf(el) }
+        })
         together(members, ({ el, base }) => shiftBy(el, dx * by, dy * by, base))
       } else if (e.altKey || outOfFlow(selected)) shiftBy(selected, dx * by, dy * by)
       else step(selected, dx + dy < 0 ? -1 : 1)
@@ -3893,20 +3929,22 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return { x: px(r.left + scrollX), y: px(r.top + scrollY), w: px(r.width), h: px(r.height) }
   }
   // What is on the page now for one edit, to put back as it is: the page may have changed the element since the edit.
-  function liftEdit({ el, kind, ignored, ignoredWords, undo: takeBack }: Op) {
+  function liftEdit({ el, kind, ignored, ignoredText, undo: takeBack, rebase }: Op, rebasing = false) {
     if (kind === "text") {
       const restore = shapeOf(el)
       takeBack()
       const publishedShape = shapeOf(el)
-      return () => restoreShape(publishedShape, restore, ignoredWords)
+      return () => restoreShape(publishedShape, restore, ignoredText)
     }
     if (kind === "move" || kind === "duplicate") {
       const restore = rememberPosition(el, kind === "duplicate")
       takeBack()
-      const publishedParent = el.parentNode
+      if (rebasing && rebase && !ignored?.has("parent")) return () => rebase(restore)
+      const stillPublished = matchesPosition(el)
       return () => {
-        if (kind === "move" && el.parentNode !== publishedParent) supersede(el, "parent")
-        else if (el.parentNode === publishedParent && !ignored?.has("parent")) restore()
+        if (ignored?.has("parent")) return
+        if (stillPublished()) restore()
+        else if (kind === "move") supersede(el, "parent")
       }
     }
     const attr = el.getAttribute("style")
@@ -4145,11 +4183,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const op = done[i]!
       if (!keep.has(op)) op.undo()
       else if (first >= 0 && i > first && op.kind === "move") {
-        const putBack = liftEdit(op)
-        resume.push(() => {
-          op.rebase?.()
-          putBack()
-        })
+        resume.push(liftEdit(op, true))
       }
     }
     for (const putBack of resume.reverse()) putBack()

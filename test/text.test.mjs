@@ -385,3 +385,19 @@ test("a screenshot preserves live additions and removals alongside edited words"
     assert.equal(await html(), BEFORE.replace("faster", "sooner").replace("<code>pnpm</code>", "<span>live</span>"))
   })
 })
+
+test("reset leaves replacement page text alone after formatting", async () => {
+  await editing(async ({ page, select, read, html, changes }) => {
+    await select("Ship faster with ")
+    await page.keyboard.press("Control+b")
+    await page.keyboard.press("Enter")
+    assert.match(await html(), /<strong>Ship/)
+    await read(() => {
+      window.tool.stop()
+      document.querySelector("#t").textContent = "Replacement"
+    })
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.equal(await html(), '<p id="t">Replacement</p>')
+  })
+})
