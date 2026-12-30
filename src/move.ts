@@ -1194,19 +1194,22 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return [Array.from(el.childNodes, walk).join("").replace(/\s+/g, " ").trim().slice(0, 2000), shape] as const
   }
 
+  function isTextOrComment(kid: ChildNode): kid is CharacterData {
+    return kid.nodeType === 3 || kid.nodeType === 8
+  }
+
   // The words are edited where they stand, so the page's own nodes and what was recorded on them stay. What undo and
   // redo hold is the tree as it was: each element's children and each text's words, put back on the same nodes.
   function shapeOf(el: Element) {
     const parents = [el, ...el.querySelectorAll("*")].map((node) => [node, Array.from(node.childNodes)] as const)
-    const words = parents.flatMap(([, kids]) =>
-      kids
-        .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
-        .map((kid) => [kid, kid.data] as const),
-    )
+    const words = parents.flatMap(([, kids]) => kids.filter(isTextOrComment).map((kid) => [kid, kid.data] as const))
     return { root: el, parents: new Map(parents), words: new Map(words) }
   }
   type Shape = ReturnType<typeof shapeOf>
   function restoreShape(from: Shape, to: Shape, ignored?: Set<Node>) {
+    function wordsChanged(kid: CharacterData) {
+      return from.words.has(kid) && to.words.has(kid) && from.words.get(kid) !== to.words.get(kid)
+    }
     // If the page replaced an edited branch, undo and redo must not rebuild it from detached nodes.
     if (ignored) {
       for (const [node, prior] of from.parents) {
@@ -1216,9 +1219,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
           kids &&
           prior.some(
             (kid) =>
-              from.words.has(kid) &&
-              to.words.has(kid) &&
-              from.words.get(kid) !== to.words.get(kid) &&
+              isTextOrComment(kid) &&
+              wordsChanged(kid) &&
               (kid.parentNode !== node || (kids.length > prior.length && kid.nodeValue !== from.words.get(kid))),
           )
         ) {
@@ -1263,7 +1265,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         } else if (index < pending.length) {
           next.push(pending[index++]!)
           // A single text node can expand into a prefix, a mark and a suffix in the same slot.
-          if (from.words.has(child) && to.words.has(child) && from.words.get(child) !== to.words.get(child)) {
+          if (isTextOrComment(child) && wordsChanged(child)) {
             while (index < pending.length && !known.has(pending[index]!)) next.push(pending[index++]!)
           }
         }
