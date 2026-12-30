@@ -872,8 +872,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({
       el,
       kind: "move",
-      undo: () => el.isConnected && put(el, origin.parent, origin.next),
-      redo: () => el.isConnected && put(el, slot.parent, slot.before),
+      undo: () => el.isConnected && origin.parent.isConnected && put(el, origin.parent, origin.next),
+      redo: () => el.isConnected && slot.parent.isConnected && put(el, slot.parent, slot.before),
     })
     if (env.say) {
       const place = placeOf(el)
@@ -1076,12 +1076,29 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         .filter((kid): kid is CharacterData => kid.nodeType === 3 || kid.nodeType === 8)
         .map((kid) => [kid, kid.data] as const),
     )
-    return () => {
-      for (const [node, kids] of parents)
-        if (kids.length !== node.childNodes.length || kids.some((kid, i) => kid !== node.childNodes[i]))
-          node.replaceChildren(...kids)
-      for (const [kid, data] of words) if (kid.data !== data) kid.data = data
+    return { parents: new Map(parents), words: new Map(words) }
+  }
+  type Shape = ReturnType<typeof shapeOf>
+  function restoreShape(from: Shape, to: Shape) {
+    for (const [node, kids] of to.parents) {
+      const prior = from.parents.get(node) ?? []
+      if (kids.length === prior.length && kids.every((kid, i) => kid === prior[i])) continue
+      // Replace only the old children still present. Keep the page's additions in their slots and skip removals.
+      const known = new Set(prior)
+      const pending = kids.filter((kid) => !known.has(kid) || kid.parentNode === node)
+      let index = 0
+      const next: ChildNode[] = []
+      for (const child of node.childNodes) {
+        if (!known.has(child)) {
+          if (!pending.includes(child)) next.push(child)
+        } else if (index < pending.length) next.push(pending[index++]!)
+      }
+      next.push(...pending.slice(index))
+      if (next.length !== node.childNodes.length || next.some((kid, i) => kid !== node.childNodes[i]))
+        node.replaceChildren(...next)
     }
+    for (const [kid, data] of to.words)
+      if (kid.data !== data && (!from.words.has(kid) || kid.data === from.words.get(kid))) kid.data = data
   }
   function editText(el: Element) {
     if (!editable(el) || editing) return
@@ -1089,7 +1106,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     const host = el as HTMLElement
     const was = el.innerHTML
     const attr = el.getAttribute("contenteditable")
-    const restore = shapeOf(el)
+    const beforeShape = shapeOf(el)
     const kept = new Set(el.querySelectorAll("*"))
     const hollow = new Set([...kept].filter((node) => !node.firstChild))
     const breaks = getComputedStyle(el).display !== "inline"
@@ -1356,10 +1373,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((sheet) => sheet !== ringless)
       if (current()) getSelection()?.removeAllRanges()
       if (keep) tidy()
-      if (!keep || !textOf(el) || el.innerHTML === was) restore()
+      if (!keep || !textOf(el) || el.innerHTML === was) restoreShape(shapeOf(el), beforeShape)
       else {
-        const redo = shapeOf(el)
-        commit({ el, kind: "text", undo: restore, redo })
+        const afterShape = shapeOf(el)
+        commit({
+          el,
+          kind: "text",
+          undo: () => restoreShape(afterShape, beforeShape),
+          redo: () => restoreShape(beforeShape, afterShape),
+        })
         env.say?.("Text changed")
       }
       redraw()
@@ -1631,7 +1653,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     endGesture(true)
   }
   function setStyle(el: Element, prop: string, value: string) {
-    if (!/^[a-z-]{1,40}$/.test(prop) || !CSS.supports(prop, value)) return
+    if (lifted || !/^[a-z-]{1,40}$/.test(prop) || !CSS.supports(prop, value)) return
     endGesture(true)
     preview(prop, value, [el])
     endGesture(true)
@@ -3769,7 +3791,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (kind === "text") {
       const restore = shapeOf(el)
       takeBack()
-      return restore
+      const publishedShape = shapeOf(el)
+      return () => restoreShape(publishedShape, restore)
     }
     if (kind === "move" || kind === "duplicate") {
       const { parentNode, nextSibling } = el
@@ -3988,10 +4011,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     let waits = false
     try {
       const result = read()
-      if (!(result instanceof Promise)) return result
+      if (typeof (result as PromiseLike<unknown> | null)?.then !== "function") return result
       waits = true
       // SAFETY: `T` is the promise `read` returned, and this one settles as it does.
-      return result.finally(back) as T
+      return Promise.resolve(result).finally(back) as T
     } finally {
       if (!waits) back()
     }
@@ -4001,7 +4024,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     // Putting a copy back takes it off the page with everything done inside it.
     const rest = done.filter((op) => op.el !== el && twins.get(op.el)?.copy !== el)
     const keep = new Set(rest)
-    for (const op of done.toReversed()) if (!keep.has(op)) op.undo()
+    // A later move may have moved the earlier move's insertion anchor. Unwind those moves first.
+    const first = done.findIndex((op) => !keep.has(op) && (op.kind === "move" || op.kind === "duplicate"))
+    const resume: (() => void)[] = []
+    for (let i = done.length - 1; i >= 0; i--) {
+      const op = done[i]!
+      if (!keep.has(op)) op.undo()
+      else if (first >= 0 && i > first && op.kind === "move") resume.push(liftEdit(op))
+    }
+    for (const putBack of resume.reverse()) putBack()
     done.length = undone.length = 0
     for (const op of rest) done.push(op)
     historyChanged()

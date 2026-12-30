@@ -369,3 +369,19 @@ test("words edited after a link was styled keep the link on the page, through un
     },
   )
 })
+
+test("a screenshot preserves live additions and removals alongside edited words", async () => {
+  await editing(async ({ page, select, read, html }) => {
+    await select("faster")
+    await page.keyboard.type("sooner")
+    await page.keyboard.press("Enter")
+    await read(() =>
+      window.tool.published(async () => {
+        const t = document.querySelector("#t")
+        t.querySelector("code").remove()
+        t.insertAdjacentHTML("beforeend", "<span>live</span>")
+      }),
+    )
+    assert.equal(await html(), BEFORE.replace("faster", "sooner").replace("<code>pnpm</code>", "<span>live</span>"))
+  })
+})

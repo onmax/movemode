@@ -155,3 +155,24 @@ test("a screenshot leaves live removals and unrelated styles alone", async () =>
     assert.deepEqual(await ids(ORDER), ["b", "c"])
   })
 })
+
+test("reverting an earlier move restores its anchor before replaying the later move", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(A, { x: C.x + 30, y: C.y })
+    await drag(A, { x: C.x + 30, y: C.y })
+    assert.deepEqual(await ids(ORDER), ["c", "a", "b"])
+    await read(() => window.tool.revert(document.querySelector("#a")))
+    assert.deepEqual(await ids(ORDER), ["a", "c", "b"])
+    await read(() => window.tool.reset())
+    assert.deepEqual(await ids(ORDER), ["a", "b", "c"])
+  })
+})
+
+test("reading a move after the page removes the original parent keeps the element connected", async () => {
+  await withFrame(async ({ drag, read, changes }) => {
+    await drag(A, { x: 160, y: 119 })
+    await read(() => document.querySelector("#row").remove())
+    await changes()
+    assert.equal(await read(() => document.querySelector("#a")?.parentElement.id), "col")
+  })
+})
