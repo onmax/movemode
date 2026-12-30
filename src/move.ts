@@ -294,11 +294,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     if (el.getAttribute("style") === from) return setAttr(el, to)
     const was = styleFrom(from)
     const is = styleFrom(to)
+    const live = styleOf(el)
     for (const prop of new Set([...was, ...is])) {
+      if (
+        live.getPropertyValue(prop) !== was.getPropertyValue(prop) ||
+        live.getPropertyPriority(prop) !== was.getPropertyPriority(prop)
+      )
+        continue
       const value = is.getPropertyValue(prop)
       const priority = is.getPropertyPriority(prop)
       if (value !== was.getPropertyValue(prop) || priority !== was.getPropertyPriority(prop))
-        styleOf(el).setProperty(prop, value, priority)
+        live.setProperty(prop, value, priority)
     }
     if (to === null && !el.getAttribute("style")) setAttr(el, null)
   }
@@ -859,14 +865,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       glide.addEventListener("cancel", landed)
     }
   }
-  function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
-    // Keep fallback anchors in case the page removes the immediate sibling.
-    const position = () => {
-      const following: Node[] = []
-      for (let node = el.nextSibling; node; node = node.nextSibling) following.push(node)
-      return { parent: el.parentNode!, following }
+  // Keep fallback anchors in case the page removes the immediate sibling.
+  function rememberPosition(el: Element) {
+    const parent = el.parentNode
+    const following: Node[] = []
+    for (let node = el.nextSibling; node; node = node.nextSibling) following.push(node)
+    return () => {
+      if (el.isConnected && parent?.isConnected)
+        put(el, parent, following.find((node) => node.parentNode === parent) ?? null)
     }
-    let origin = position()
+  }
+  function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
+    let origin = rememberPosition(el)
     const rects = new Map<Element, DOMRect>()
     if (animate && !still()) {
       for (const parent of el.parentElement === slot.parent ? [slot.parent] : [el.parentElement!, slot.parent])
@@ -874,19 +884,17 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       rects.set(el, from ?? el.getBoundingClientRect())
     }
     put(el, slot.parent, slot.before)
+    const destination = rememberPosition(el)
     settle(rects)
     // An element the page took away since stays away.
     commit({
       el,
       kind: "move",
       rebase: () => {
-        if (el.isConnected) origin = position()
+        if (el.isConnected) origin = rememberPosition(el)
       },
-      undo: () => {
-        if (el.isConnected && origin.parent.isConnected)
-          put(el, origin.parent, origin.following.find((node) => node.parentNode === origin.parent) ?? null)
-      },
-      redo: () => el.isConnected && slot.parent.isConnected && put(el, slot.parent, slot.before),
+      undo: () => origin(),
+      redo: destination,
     })
     if (env.say) {
       const place = placeOf(el)
@@ -3807,11 +3815,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const publishedShape = shapeOf(el)
       return () => restoreShape(publishedShape, restore)
     }
-    if (kind === "move" || kind === "duplicate") {
+    if (kind === "move") {
+      const restore = rememberPosition(el)
+      takeBack()
+      return restore
+    }
+    if (kind === "duplicate") {
       const { parentNode, nextSibling } = el
       takeBack()
       return () => {
-        if (kind === "move" && (!el.isConnected || !parentNode?.isConnected)) return
         if (parentNode) put(el, parentNode, nextSibling)
         else el.remove()
       }

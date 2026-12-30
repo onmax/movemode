@@ -212,3 +212,38 @@ test("a screenshot does not return an element to a removed destination", async (
     assert.deepEqual(await ids(ORDER), ["a", "b", "c"])
   })
 })
+
+test("the page can replace a reviewed property before or during a screenshot", async () => {
+  await withFrame(async ({ read, changes }) => {
+    await read(() => {
+      const b = document.querySelector("#b")
+      const c = document.querySelector("#c")
+      window.tool.setStyle(b, "color", "red")
+      window.tool.setStyle(c, "color", "red")
+      window.tool.stop()
+      b.style.color = "blue"
+      window.tool.published(() => {
+        c.style.setProperty("color", "green", "important")
+      })
+    })
+    assert.deepEqual(await changes(), [])
+    await read(() => window.tool.reset())
+    assert.deepEqual(await read(() => Array.from(document.querySelectorAll("#b, #c"), (el) => el.style.color)), [
+      "blue",
+      "green",
+    ])
+  })
+})
+
+test("a screenshot restores a move before the next surviving sibling", async () => {
+  await withFrame(async ({ drag, read, ids }) => {
+    await drag(C, { x: A.x - 30, y: A.y })
+    assert.deepEqual(await ids(ORDER), ["c", "a", "b"])
+    await read(() => window.tool.published(() => document.querySelector("#a").remove()))
+    assert.deepEqual(await ids(ORDER), ["c", "b"])
+    await read(() => window.tool.undo())
+    assert.deepEqual(await ids(ORDER), ["b", "c"])
+    await read(() => window.tool.redo())
+    assert.deepEqual(await ids(ORDER), ["c", "b"])
+  })
+})
