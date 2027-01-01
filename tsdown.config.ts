@@ -5,6 +5,7 @@ const config: UserConfig = defineConfig({
   format: ["esm"],
   fixedExtension: true,
   dts: true,
+  deps: { alwaysBundle: ["valibot"], onlyBundle: ["valibot"] },
   clean: true,
   publint: true,
 })
