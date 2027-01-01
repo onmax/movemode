@@ -50,7 +50,7 @@ Set `--hi`, `--hi-fill`, `--sf`, and optional `--guide` on the shadow host. See 
 
 ## Reading changes in the host
 
-Check that `event.source` matches your frame, then validate `event.data` with `MoveChangeSchema` since a framed page can post anything.
+Check that `event.source` matches your frame, then validate `event.data` with `MoveChangeSchema` since a framed page can post anything. Install `valibot` to compose and parse the message schema as below.
 
 ```ts [host.ts]
 import * as v from "valibot"

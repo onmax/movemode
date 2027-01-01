@@ -92,7 +92,7 @@ See [Types](/reference/api#types) for `MovePlace`, `MoveRef`, and `MoveEdge`.
 
 ## Validate on a server
 
-Validate incoming changes with `MoveChangeSchema`, a DOM-free `valibot` schema that bounds every string and number.
+Validate incoming changes with `MoveChangeSchema`, a DOM-free `valibot` schema that bounds every string and number. Install `valibot` alongside `movemode` to call `v.safeParse` as below.
 
 ```ts [server.ts]
 import * as v from "valibot"

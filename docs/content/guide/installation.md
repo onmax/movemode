@@ -15,7 +15,7 @@ pnpm add movemode
 - ESM only.
 - Pre-1.0 (`0.x`): the API can still change.
 - `movemode` runs in the browser with no runtime dependencies.
-- `movemode/change` runs on Node 22.12+ without a DOM and depends only on `valibot`.
+- `movemode/change` runs on Node 22.12+ without a DOM and has no runtime dependencies (`MoveChangeSchema` is a Standard Schema and works with `valibot` if you install it).
 
 ## Mount the tool
 

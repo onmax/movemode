@@ -7,7 +7,7 @@ navigation:
 icon: i-lucide-code
 ---
 
-Import the browser tool from `movemode` (zero runtime dependencies) and the DOM-free schema and formatter from `movemode/change` (uses `valibot`).
+Import the browser tool from `movemode` and the DOM-free schema and formatter from `movemode/change` (both have zero runtime dependencies; `MoveChangeSchema` is compatible with `valibot`).
 
 ```ts
 import { createMoveTool, createTargets, mountMove, MOVE_CSS } from "movemode"
