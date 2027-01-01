@@ -19,7 +19,8 @@
     "url": "git+https://github.com/onmax/movemode.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -58,9 +59,6 @@
     "test:wasm": "pnpm build && MOVE_ENGINE=wasm vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "valibot": "^1.6.0"
-  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "oxfmt": "^0.83.0",
@@ -69,6 +67,7 @@
     "publint": "^0.3.25",
     "tsdown": "^0.23.10",
     "typescript": "^7.0.2",
+    "valibot": "^1.6.0",
     "vitest": "^5.1.2"
   },
   "engines": {
