@@ -91,6 +91,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   type Op = {
     batch?: symbol
     el: Element
+    // The style attribute around a nudge or a style edit that changed nothing else the tool keeps.
+    attrs?: { before: string | null; after: string | null }
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
     ignored?: Set<string>
     ignoredText?: Set<Node>
@@ -377,6 +379,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     commit({
       el,
+      attrs: deletion || displaced || revealed !== undefined ? undefined : { before, after },
       ignored,
       kind: shift ? "shift" : deletion ? "remove" : "style",
       undo: () => apply(false),
@@ -4103,10 +4106,53 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       }
     }
   }
+  const untouched = (run: Op[], attr: string | null) =>
+    run[0]!.el.getAttribute("style") === attr && run.every(({ ignored }) => !ignored?.size)
+  // The edits to unwind, last first. A held arrow key records one edit per repeat, so the nudges or style edits that
+  // follow each other on an element come as one run, unless the page changed its style since. Other elements' styles may
+  // come between them: only the order within an element matters. No run reaches past another kind of edit.
+  function* runsToUnwind() {
+    const runs: Op[][] = []
+    const open = new Map<Element, Op[]>()
+    for (const op of done.toReversed()) {
+      const run = open.get(op.el)
+      const next = run?.at(-1)
+      if (op.attrs && next?.kind === op.kind && next.attrs!.before === op.attrs.after) run!.push(op)
+      else {
+        const started = [op]
+        runs.push(started)
+        if (op.attrs) open.set(op.el, started)
+        else open.clear()
+      }
+    }
+    for (const run of runs) {
+      // Checked only now: unwinding a later edit can find that the page replaced a property.
+      if (run.length > 1 && untouched(run, run[0]!.attrs!.after)) yield run
+      else for (const op of run) yield [op]
+    }
+  }
+  // The first edit's undo also puts back what the tool keeps about the element, so only the edits after it are skipped.
+  function takeBackRun(run: Op[]) {
+    const first = run.at(-1)!
+    if (run.length > 1) setAttr(first.el, first.attrs!.after)
+    first.undo()
+  }
+  function liftRun(run: Op[]) {
+    if (run.length === 1) return liftEdit(run[0]!)
+    const { el, ignored, attrs } = run[0]!
+    const shift = shifts.get(el)
+    const spot = shift && { ...shift }
+    takeBackRun(run)
+    return () => {
+      if (untouched(run, run.at(-1)!.attrs!.before)) setAttr(el, attrs!.after)
+      else for (const op of run.toReversed()) restyle(el, op.attrs!.before, op.attrs!.after, op.ignored)
+      if (shift && !ignored?.has("translate")) shifts.set(el, Object.assign(shift, spot))
+    }
+  }
   /** Shows the page as published, until `showEdits()`. */
   function showPublished() {
     lifted = []
-    for (const op of done.toReversed()) lifted.unshift(liftEdit(op))
+    for (const run of runsToUnwind()) lifted.unshift(liftRun(run))
   }
   function showEdits() {
     for (const putBack of lifted ?? []) putBack()
@@ -4124,7 +4170,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function measureChanges(): MoveEntry[] {
     finishEdits(true)
-    for (const { el } of done) reconcile(el)
+    for (const el of new Set(done.map((op) => op.el))) reconcile(el)
     let edits = editKinds()
     const did = (el: Element, kind: Op["kind"]) => edits.get(el)?.has(kind) || !!twins.get(el)?.kinds.has(kind)
     // A copy also holds what was done inside the element it copies. A deleted copy leaves nothing to make, and neither
@@ -4338,7 +4384,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     finishEdits(false)
     // `published` shows the page put back already, and has nothing left to bring back.
     if (lifted) lifted = []
-    else for (const op of done.toReversed()) op.undo()
+    else for (const run of runsToUnwind()) takeBackRun(run)
     done.length = undone.length = 0
     peers = []
     selected = hovered = null
