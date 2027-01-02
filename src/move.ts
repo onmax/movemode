@@ -265,6 +265,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   let rev = 0
   let busy = 0
   const glides = new Set<Animation>()
+  // What moved too far out of view to glide, until `clock`, a glide that started with it, lands.
+  const late = new Map<Element, Shift>()
+  let clock: Animation | undefined
   const done: Op[] = []
   const undone: Op[] = []
   // While the page shows as published: what puts each edit back, last edit first.
@@ -928,11 +931,63 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     glides.add(glide)
     const landed = () => {
       glides.delete(glide)
+      if (glide === clock) {
+        clock = undefined
+        late.clear()
+      }
       selRect = null
       redraw()
     }
     glide.addEventListener("finish", landed)
     glide.addEventListener("cancel", landed)
+    return glide
+  }
+  // Called before anything can bring them into view or read their boxes, so they are where they would be by now.
+  function glideLate() {
+    for (const [el, shift] of late) {
+      const glide = play(el, shift)
+      if (glide && clock && clock.startTime !== null) glide.startTime = clock.startTime
+    }
+    late.clear()
+  }
+  // A glide also turns its element into the box that fixed and absolute boxes inside it are placed against, and a
+  // custom element can hide boxes and scrolling from us. Those always glide.
+  function outOfView(moves: Map<Element, Shift>) {
+    const far = new Set<Element>()
+    const plain = new Map<Element, boolean>()
+    const isPlain = (parent: Element) => {
+      for (let up: Element | null = parent; up; up = up.parentElement) {
+        const { transform, rotate, scale, zoom, perspective } = getComputedStyle(up)
+        if (up.shadowRoot || up.localName.includes("-") || up.assignedSlot) return false
+        if (transform !== "none" || rotate !== "none" || scale !== "none" || zoom !== "1" || perspective !== "none")
+          return false
+      }
+      return true
+    }
+    const screen = Math.max(innerWidth, innerHeight)
+    for (const [el, { dx, dy }] of moves) {
+      const parent = el.parentElement!
+      if (!plain.has(parent)) plain.set(parent, isPlain(parent))
+      if (!plain.get(parent)) continue
+      const margin = screen + 2 * Math.hypot(dx, dy)
+      const away = (node: Element) => {
+        const r = node.getBoundingClientRect()
+        if (r.bottom < -margin || r.top > innerHeight + margin) return true
+        return r.right < -margin || r.left > innerWidth + margin || !node.getClientRects().length
+      }
+      if (!away(el)) continue
+      const inside = el.getElementsByTagName("*")
+      if (inside.length > 50 || el.shadowRoot || el.localName.includes("-")) continue
+      const { position, translate } = getComputedStyle(el)
+      if (translate.includes("%")) continue
+      const unseen = (node: Element) => {
+        if (node.shadowRoot || node.localName.includes("-")) return false
+        const at = getComputedStyle(node).position
+        return at !== "fixed" && (at !== "absolute" || position !== "static") && away(node)
+      }
+      if (Array.prototype.every.call(inside, unseen)) far.add(el)
+    }
+    return far
   }
   // A glide that starts nearer the top left can shorten what its container scrolls over, and a container scrolled that
   // far then scrolls back, which moves every box in it.
@@ -975,16 +1030,23 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     // Every box is read before the first glide starts, since a read after a start lays the page out again. Two things
     // need a box read after the glides before it: an element inside one that glides, and a container that scrolls back.
     const waiting = new Map<Element, Shift>()
-    const startAll = () => {
+    const startAll = (last = false) => {
       const inTurn = scrollsBack(waiting)
-      for (const [el, shift] of waiting) play(el, inTurn ? measure(el) : shift)
+      const far = last && !inTurn && !glides.size ? outOfView(waiting) : null
+      for (const [el, shift] of waiting) {
+        if (clock && far?.has(el)) late.set(el, shift)
+        else {
+          const glide = play(el, inTurn ? measure(el) : shift)
+          if (far) clock ??= glide
+        }
+      }
       waiting.clear()
     }
     for (const el of before.keys()) {
       for (let up = el.parentElement; up; up = up.parentElement) if (waiting.has(up)) startAll()
       waiting.set(el, measure(el))
     }
-    startAll()
+    startAll(true)
   }
   // Keep fallback anchors in case the page removes the immediate sibling.
   function rememberPosition(el: Element, copy = false) {
@@ -1013,6 +1075,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
   }
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
+    glideLate()
     let origin = rememberPosition(el)
     let atSource = matchesPosition(el)
     const ignored = new Set<string>()
@@ -1189,6 +1252,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: rememberPosition(copy, true) })
   }
   function duplicate(items: Element[]) {
+    glideLate()
     for (const { el } of done) reconcile(el)
     const edits = editKinds()
     const rects = new Map<Element, DOMRect>()
@@ -3538,6 +3602,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     editing?.finish(true)
     peers = []
     selected = el
+    glideLate()
     el?.scrollIntoView({ block: "nearest", inline: "nearest" })
     changed()
   }
@@ -3692,6 +3757,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function endDrag(keep: boolean) {
     if (!drag) return
+    glideLate()
     const { el, free, slot, dx, dy, guides, members, copying } = drag
     cancelAnimationFrame(scroller)
     const left = !(keep && free) && !still() ? el.getBoundingClientRect() : undefined
@@ -4039,6 +4105,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   function historyChanged() {
+    glideLate()
     rev++
     lastClick = { el: null, at: 0, from: null }
     climbed = selected ? climbed.filter((el) => el.isConnected) : []
@@ -4392,6 +4459,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
 
   const onScroll = (e?: Event) => {
+    glideLate()
     selRect = null
     if (drag) resetDragCache()
     if (e?.type === "resize") {
@@ -4419,6 +4487,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function stop() {
     if (!active) return
+    glideLate()
     // Words and a field's scrub stay as one step. A color only previewed, or a handle mid-drag, goes back.
     closePalette()
     endCanvas(false)
