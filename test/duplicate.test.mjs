@@ -399,3 +399,24 @@ test("a box that moves inside a box that moves too starts its glide where it was
     "no-preference",
   )
 })
+
+test("when a glide makes a page scrolled sideways scroll back, the boxes after it still start where they were", async () => {
+  await withFrame(
+    async ({ read }) => {
+      const { before, start, scrolled } = await read(() => {
+        const left = () => document.querySelector("#y").getBoundingClientRect().left
+        window.tool.select(document.querySelector("#x"))
+        scrollTo(90, 0)
+        const before = [scrollX, left()]
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        return { before, start: left(), scrolled: scrollX }
+      })
+      assert.deepEqual(before, [90, -90])
+      // The wide box glides from 10px instead of 10%, so the page has less to scroll over.
+      assert.ok(scrolled < 90)
+      assert.equal(start, -90)
+    },
+    `<!doctype html><style>body{margin:0}p{margin:0;height:40px}</style><body><p id="x">X</p><p style="translate:10%">Wide</p><p id="y">Y</p></body>`,
+    "no-preference",
+  )
+})
