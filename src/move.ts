@@ -1351,17 +1351,27 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const range = selection?.rangeCount ? selection.getRangeAt(0) : null
       return range && el.contains(range.commonAncestorContainer) ? range.cloneRange() : null
     }
+    // Reads only the texts from the range's start to its end. Chromium counts siblings to answer intersectsNode, so
+    // asking it about every text makes a long element quadratic.
     const textsOf = (range: Range) => {
+      const { startContainer: first, startOffset: firstAt, endContainer: last, endOffset: lastAt } = range
       const texts: Text[] = []
       const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null)
-        if (
-          node.length &&
-          range.intersectsNode(node) &&
-          !(node === range.startContainer && range.startOffset === node.length) &&
-          !(node === range.endContainer && range.endOffset === 0)
-        )
-          texts.push(node)
+      const textAfter = (node: Node, offset: number) => {
+        if (offset && node.firstChild) {
+          node = node.childNodes[offset - 1]!
+          while (node.lastChild) node = node.lastChild
+        }
+        walker.currentNode = node
+        return walker.nextNode()
+      }
+      const past = textAfter(last, lastAt)
+      let node = first.nodeType === 3 ? (walker.currentNode = first) : textAfter(first, firstAt)
+      for (; node && node !== past; node = walker.nextNode()) {
+        const text = node as Text
+        if (text.length && !(text === first && firstAt === text.length) && !(text === last && lastAt === 0))
+          texts.push(text)
+      }
       return texts
     }
     const on = (nodes: Node[], kind: string) => {

@@ -615,3 +615,102 @@ test("redo skips newer edits after the page takes over the same text", async () 
     assert.equal(await html(), BEFORE.replace("faster", "sooner"))
   })
 })
+
+test("the format buttons read the same words as a full intersectsNode scan, for any selection", async () => {
+  const nested = (frame) =>
+    frame.read(() => {
+      const el = document.querySelector("#t")
+      el.innerHTML =
+        "<!--a-->one <b>two <i>three<br><u>four</u></i></b><br><!--b--> five <b></b><i><!--c--></i><a href='/x'><b>six</b> seven<s> eight <b><i>nine</i></b></s></a><br>"
+      el.querySelector("u").before("")
+      el.querySelector("u").append("", "ten")
+      el.querySelector("s").prepend("")
+      el.append("", document.createElement("b"))
+    })
+  await editing(async ({ read }) => {
+    const { ranges, wrong } = await read(() => {
+      const el = document.querySelector("#t")
+      const nodes = [el]
+      const walker = document.createTreeWalker(el)
+      while (walker.nextNode()) nodes.push(walker.currentNode)
+      let seed = 10
+      const random = (below) => (seed = (seed * 48271) % 2147483647) % below
+      const point = () => {
+        const node = nodes[random(nodes.length)]
+        const length = node.nodeType === 1 ? node.childNodes.length : node.length
+        return [node, [0, length, random(length + 1)][random(3)]]
+      }
+      // The tool reads the text of each selected node once per button, which shows which nodes it took.
+      const own = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")
+      let seen = []
+      Object.defineProperty(Node.prototype, "textContent", {
+        ...own,
+        get() {
+          seen.push(nodes.indexOf(this))
+          return own.get.call(this)
+        },
+      })
+      const tested = { ranges: 0, wrong: [] }
+      for (let i = 0; i < 4000; i++) {
+        const range = document.createRange()
+        if (i) {
+          range.setStart(...point())
+          const [node, offset] = point()
+          if (range.comparePoint(node, offset) < 0) range.setStart(node, offset)
+          else range.setEnd(node, offset)
+        } else range.selectNodeContents(el)
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        const { startContainer, startOffset, endContainer, endOffset } = getSelection().getRangeAt(0)
+        const taken = range.collapsed
+          ? [startContainer]
+          : nodes.filter(
+              (node) =>
+                node.nodeType === 3 &&
+                node.length &&
+                range.intersectsNode(node) &&
+                !(node === startContainer && startOffset === node.length) &&
+                !(node === endContainer && endOffset === 0),
+            )
+        const indexes = taken.map((node) => nodes.indexOf(node))
+        seen = []
+        document.dispatchEvent(new Event("selectionchange"))
+        const at = [nodes.indexOf(startContainer), startOffset, nodes.indexOf(endContainer), endOffset]
+        if (!range.collapsed) tested.ranges++
+        if (seen.join() !== Array(5).fill(indexes).flat().join()) tested.wrong.push({ at, indexes, seen })
+      }
+      Object.defineProperty(Node.prototype, "textContent", own)
+      return tested
+    })
+    assert.ok(ranges > 3000, `${ranges} ranges held something`)
+    assert.deepEqual(wrong.slice(0, 3), [])
+  }, nested)
+})
+
+test("one more selected letter reads only the texts near it, however long the element is", async () => {
+  const long = (frame) =>
+    frame.read(() => {
+      document.querySelector("#t").innerHTML = "<b>const</b> value = <i>1</i>; ".repeat(1000)
+    })
+  await editing(async ({ page, read, select, pressed }) => {
+    await select("const")
+    await read(() => {
+      window.calls = 0
+      for (const [owner, name] of [
+        [Range.prototype, "intersectsNode"],
+        [TreeWalker.prototype, "nextNode"],
+      ]) {
+        const own = owner[name]
+        owner[name] = function (...args) {
+          window.calls++
+          return own.apply(this, args)
+        }
+      }
+    })
+    await page.keyboard.press("Shift+ArrowRight")
+    await read(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    assert.equal((await pressed()).strong, "false")
+    const calls = await read(() => window.calls)
+    assert.ok(calls > 0 && calls < 20, `${calls} calls`)
+  }, long)
+})
