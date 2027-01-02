@@ -714,3 +714,49 @@ test("one more selected letter reads only the texts near it, however long the el
     assert.ok(calls > 0 && calls < 20, `${calls} calls`)
   }, long)
 })
+
+test("taking Bold off many words makes no range per word, as the browser updates each one on every later change", async () => {
+  await editing(
+    async ({ page, html, read }) => {
+      await read(() => {
+        const t = document.querySelector("#t")
+        getSelection().setBaseAndExtent(t.querySelector("b").firstChild, 0, t, t.childNodes.length)
+        window.ranges = 0
+        const createRange = document.createRange.bind(document)
+        document.createRange = () => {
+          window.ranges++
+          return createRange()
+        }
+      })
+      await page.keyboard.press("Control+b")
+      assert.equal(inner(await html()), "Go " + "word ".repeat(40))
+      assert.equal(await read(() => window.ranges), 0)
+    },
+    ({ read }) => read(() => (document.querySelector("#t").innerHTML = "Go " + "<b>word</b> ".repeat(40))),
+  )
+})
+
+test("taking Bold off part of several marks keeps the rest marked and the words selected", async () => {
+  const was = "Go <strong>one <em>two three</em> four</strong> <b>five <strong>six</strong> seven</b>"
+  const now = "Go <strong>one <em>two </em></strong><em>three</em> four five six<b> seven</b>"
+  await editing(
+    async ({ page, html, read, pressed }) => {
+      await read(() => {
+        const t = document.querySelector("#t")
+        getSelection().setBaseAndExtent(t.querySelector("em").firstChild, 4, t.querySelector("b strong").firstChild, 3)
+        return new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      assert.equal((await pressed()).strong, "true")
+      await page.keyboard.press("Control+b")
+      assert.equal(await read(() => getSelection().toString()), "three four five six")
+      assert.equal((await pressed()).strong, "false")
+      await page.keyboard.press("Enter")
+      assert.equal(inner(await html()), now)
+      await read(() => window.tool.undo())
+      assert.equal(inner(await html()), was)
+      await read(() => window.tool.redo())
+      assert.equal(inner(await html()), now)
+    },
+    ({ read }) => read((was) => (document.querySelector("#t").innerHTML = was), was),
+  )
+})
