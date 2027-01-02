@@ -1091,7 +1091,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     return edits
   }
-  function copyOf(el: Element, edits: ReturnType<typeof editKinds>, floating = false) {
+  function copyOf(el: Element, edits: ReturnType<typeof editKinds>, rect?: DOMRect) {
     // SAFETY: a deep clone of an element is an element.
     const copy = el.cloneNode(true) as Element
     const from = [el, ...el.querySelectorAll("*")]
@@ -1114,7 +1114,6 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const css = getComputedStyle(source)
       return copyProps.map((prop) => css.getPropertyValue(prop))
     })
-    const rect = floating ? el.getBoundingClientRect() : null
     if (rect) {
       // Keep the original in its layout slot while the copy follows the pointer.
       const style = styleOf(copy)
@@ -1132,12 +1131,35 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         if (value !== css.getPropertyValue(prop)) styleOf(node).setProperty(prop, value)
       }
     }
-    if (rect) {
-      const at = copy.getBoundingClientRect()
-      styleOf(copy).left = `${rect.left - at.left}px`
-      styleOf(copy).top = `${rect.top - at.top}px`
-    }
     return copy
+  }
+  /** Copies that float over their originals. The boxes are read together, since a read after each copy lays the page out again. */
+  function floatCopies(els: Element[], edits: ReturnType<typeof editKinds>): Element[] {
+    const rects = els.map((el) => el.getBoundingClientRect())
+    const moved = () =>
+      els.some((el, i) => {
+        if (!i) return false
+        const was = rects[i]!
+        const now = el.getBoundingClientRect()
+        return now.left !== was.left || now.top !== was.top || now.width !== was.width || now.height !== was.height
+      })
+    const place = (copies: Element[]) => {
+      const landed = copies.map((copy) => copy.getBoundingClientRect())
+      for (const [i, copy] of copies.entries()) {
+        styleOf(copy).left = `${rects[i]!.left - landed[i]!.left}px`
+        styleOf(copy).top = `${rects[i]!.top - landed[i]!.top}px`
+      }
+      return copies
+    }
+    const oneByOne = (rest: Element[]) => rest.flatMap((el) => floatCopies([el], edits))
+    const first = copyOf(els[0]!, edits, rects[0])
+    // A rule like :nth-child can move an original when another is copied. Then each box is read after the copies before
+    // it. The first copy nearly always shows it, and the second check catches a rule that only a later copy triggers.
+    if (els.length < 3 || moved()) return [...place([first]), ...oneByOne(els.slice(1))]
+    const copies = [first, ...els.slice(1, -1).map((el, i) => copyOf(el, edits, rects[i + 1]))]
+    if (!moved()) return [...place(copies), ...oneByOne(els.slice(-1))]
+    for (const copy of copies) copy.remove()
+    return oneByOne(els)
   }
   function keepCopy(copy: Element) {
     commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: rememberPosition(copy, true) })
@@ -3563,7 +3585,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         for (const { el, attr } of drag.members) setAttr(el, attr)
         for (const { el } of done) reconcile(el)
         const edits = editKinds()
-        drag.members = drag.members.map(({ el }) => dragMember(copyOf(el, edits, true)))
+        const copies = floatCopies(
+          drag.members.map(({ el }) => el),
+          edits,
+        )
+        drag.members = copies.map(dragMember)
       }
       drag.copying = e.altKey
       surface.dataset.drag = drag.copying ? "copy" : ""
