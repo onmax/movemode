@@ -88,14 +88,15 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     toRect?: [number, number, number, number]
   }
   type Spot = { dx: number; dy: number; aligned: Guide[]; over: Element | null }
+  type Order = { parent: Node | null; kids: Node[] }
   type Op = {
     batch?: symbol
     el: Element
     kind: "move" | "shift" | "text" | "remove" | "duplicate" | "style"
     ignored?: Set<string>
     ignoredText?: Set<Node>
-    rebase?: (restore: () => void) => void
-    undo: () => unknown
+    rebase?: (now: Order, edited: Order) => void
+    undo: (now?: Order) => unknown
     redo: () => unknown
   }
 
@@ -940,35 +941,50 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       glide.addEventListener("cancel", landed)
     }
   }
-  // Keep fallback anchors in case the page removes the immediate sibling.
-  function rememberPosition(el: Element, copy = false) {
+  // Each parent's children as last seen or put back. Only a guess: the page may have changed them since. Held weakly,
+  // so that a copy or an element the page removed is released with the last edit that needs it.
+  const orders = new WeakMap<Node, WeakRef<Node[]>>()
+  // Edits next to each other in the history share one list, so many edits in a long parent don't each keep a copy.
+  function orderAround(el: Element): Order {
     const parent = el.parentNode
-    const following: Node[] = []
-    for (let node = el.nextSibling; node; node = node.nextSibling) following.push(node)
-    return () => {
-      if ((copy || el.isConnected) && parent?.isConnected)
-        put(el, parent, following.find((node) => node.parentNode === parent) ?? null)
+    if (!parent) return { parent, kids: [] }
+    const known = orders.get(parent)?.deref() ?? []
+    let node = parent.firstChild,
+      same = 0
+    while (node && node === known[same]) {
+      node = node.nextSibling
+      same++
     }
+    if (!node && same === known.length) return { parent, kids: known }
+    const kids = known.slice(0, same)
+    for (; node; node = node.nextSibling) kids.push(node)
+    orders.set(parent, new WeakRef(kids))
+    return { parent, kids }
+  }
+  // The later siblings are fallback anchors in case the page removes the immediate one.
+  function returnTo(el: Element, { parent, kids }: Order, copy = false) {
+    if (!(copy || el.isConnected) || !parent?.isConnected) return
+    let next = kids.indexOf(el) + 1
+    while (next < kids.length && kids[next]!.parentNode !== parent) next++
+    put(el, parent, kids[next] ?? null)
+    orders.set(parent, new WeakRef(kids))
   }
   // New siblings and removed anchors do not change which side of each surviving sibling the element is on.
-  function matchesPosition(el: Element) {
-    const parent = el.parentNode
-    const siblings = new Map<Node, boolean>()
-    for (let node = el.previousSibling; node; node = node.previousSibling) siblings.set(node, false)
-    for (let node = el.nextSibling; node; node = node.nextSibling) siblings.set(node, true)
-    return () => {
-      if (el.parentNode !== parent) return false
-      let following = false
-      for (const node of parent?.childNodes ?? []) {
-        if (node === el) following = true
-        else if (siblings.has(node) && siblings.get(node) !== following) return false
-      }
-      return true
+  function samePosition(el: Element, was: Order, now: Order) {
+    if (was.parent !== now.parent) return false
+    if (was.kids === now.kids) return true
+    const at = was.kids.indexOf(el)
+    const siblings = new Map(was.kids.map((node, i) => [node, i > at]))
+    let following = false
+    for (const node of now.kids) {
+      if (node === el) following = true
+      else if (siblings.has(node) && siblings.get(node) !== following) return false
     }
+    return true
   }
   function moveTo(el: Element, slot: { parent: Element; before: Element | null }, animate: boolean, from?: DOMRect) {
-    let origin = rememberPosition(el)
-    let atSource = matchesPosition(el)
+    let origin = orderAround(el)
+    let source = origin
     const ignored = new Set<string>()
     const rects = new Map<Element, DOMRect>()
     if (animate && !still()) {
@@ -977,28 +993,26 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       rects.set(el, from ?? el.getBoundingClientRect())
     }
     put(el, slot.parent, slot.before)
-    let destination = rememberPosition(el)
-    let atDestination = matchesPosition(el)
+    let destination = orderAround(el)
+    let landed = destination
     settle(rects)
     // An element the page took away since stays away.
     commit({
       el,
       kind: "move",
       ignored,
-      rebase: (restore) => {
+      rebase: (now, edited) => {
         if (el.isConnected) {
-          origin = rememberPosition(el)
-          atSource = matchesPosition(el)
-          restore()
-          destination = rememberPosition(el)
-          atDestination = matchesPosition(el)
+          origin = source = now
+          returnTo(el, edited)
+          destination = landed = orderAround(el)
         }
       },
-      undo: () => {
+      undo: (now = orderAround(el)) => {
         if (ignored.has("parent")) return
-        if (atDestination()) {
-          destination = rememberPosition(el)
-          origin()
+        if (samePosition(el, landed, now)) {
+          destination = now
+          returnTo(el, origin)
         } else {
           ignored.add("parent")
           supersede(el, "parent", ignored)
@@ -1006,9 +1020,10 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       },
       redo: () => {
         if (ignored.has("parent")) return
-        if (atSource()) {
-          origin = rememberPosition(el)
-          destination()
+        const now = orderAround(el)
+        if (samePosition(el, source, now)) {
+          origin = now
+          returnTo(el, destination)
         } else {
           ignored.add("parent")
           supersede(el, "parent")
@@ -1140,7 +1155,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     return copy
   }
   function keepCopy(copy: Element) {
-    commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: rememberPosition(copy, true) })
+    const order = orderAround(copy)
+    commit({ el: copy, kind: "duplicate", undo: () => copy.remove(), redo: () => returnTo(copy, order, true) })
   }
   function duplicate(items: Element[]) {
     for (const { el } of done) reconcile(el)
@@ -4073,15 +4089,16 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       return () => restoreShape(publishedShape, restore, ignoredText)
     }
     if (kind === "move" || kind === "duplicate") {
-      const restore = rememberPosition(el, kind === "duplicate")
-      takeBack()
-      if (rebasing && rebase && !ignored?.has("parent")) return () => rebase(restore)
-      const stillPublished = matchesPosition(el)
+      const edited = orderAround(el)
+      takeBack(edited)
+      if (rebasing && rebase && !ignored?.has("parent")) return () => rebase(orderAround(el), edited)
+      const unedited = orderAround(el)
       return () => {
         if (ignored?.has("parent")) return
-        if (stillPublished()) {
-          if (rebase) rebase(restore)
-          else restore()
+        const now = orderAround(el)
+        if (samePosition(el, unedited, now)) {
+          if (rebase) rebase(now, edited)
+          else returnTo(el, edited, true)
         } else if (kind === "move") supersede(el, "parent")
       }
     }
