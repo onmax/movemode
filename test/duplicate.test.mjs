@@ -345,3 +345,57 @@ test("Option switches a group drag to copies until released, and Escape discards
     0,
   )
 })
+
+test("duplicating a row reads every box before the first row below starts to glide", async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => `<p>Row ${i}</p>`).join("")
+  await withFrame(
+    async ({ page, read }) => {
+      await page.mouse.click(160, 105)
+      const seen = await read(() => {
+        // Each read after a start is a layout of the whole page.
+        const seen = { starts: 0, readsAfterStart: 0 }
+        const { animate, getBoundingClientRect } = Element.prototype
+        Element.prototype.animate = function (...args) {
+          seen.starts++
+          return animate.apply(this, args)
+        }
+        Element.prototype.getBoundingClientRect = function () {
+          if (seen.starts && this.parentElement?.id === "col") seen.readsAfterStart++
+          return getBoundingClientRect.call(this)
+        }
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        return seen
+      })
+      assert.deepEqual(seen, { starts: 62, readsAfterStart: 0 })
+    },
+    PAGE.replace("</section>", `${rows}</section>`),
+    "no-preference",
+  )
+})
+
+test("a box that moves inside a box that moves too starts its glide where it was", async () => {
+  await withFrame(
+    async ({ page, read }) => {
+      await page.mouse.click(880, 15)
+      await read(() => new Promise(requestAnimationFrame))
+      // At the right edge, clear of the card that opens under the first selection.
+      await page.keyboard.down("Shift")
+      await page.mouse.click(880, 55)
+      await page.keyboard.up("Shift")
+      const { before, start, end } = await read(() => {
+        const tops = () => ["inner", "z"].map((id) => document.getElementById(id).getBoundingClientRect().top)
+        const before = tops()
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        const start = tops()
+        for (const glide of document.getAnimations()) glide.finish()
+        return { before, start, end: tops() }
+      })
+      assert.deepEqual(before, [40, 80])
+      assert.deepEqual(start, before)
+      // The copy of X moves both, and the copy of Y moves Z once more.
+      assert.deepEqual(end, [80, 160])
+    },
+    `<!doctype html><style>body{margin:0}p{margin:0;height:40px}</style><body><p id="x">X</p><section id="inner"><p id="y">Y</p><p id="z">Z</p></section></body>`,
+    "no-preference",
+  )
+})

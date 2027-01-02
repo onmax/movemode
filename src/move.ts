@@ -920,25 +920,36 @@ export function createMoveTool(env: MoveEnv): MoveTool {
   }
   function settle(before: Map<Element, DOMRect>) {
     if (still()) return
+    // Every box is read before the first glide starts, since a read after a start lays the page out again. An element
+    // inside one that waits to glide is the exception: its box has to include that glide, so those start first.
+    const waiting = new Map<Element, () => void>()
+    const startAll = () => {
+      for (const begin of waiting.values()) begin()
+      waiting.clear()
+    }
     for (const [el, was] of before) {
+      for (let up = el.parentElement; up; up = up.parentElement) if (waiting.has(up)) startAll()
       const now = el.getBoundingClientRect()
       const dx = was.left - now.left,
         dy = was.top - now.top
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
       const [x, y] = translateOf(el)
-      const glide = el.animate([{ translate: `${x + dx}px ${y + dy}px` }, { translate: `${x}px ${y}px` }], {
-        duration: GLIDE,
-        easing: EASE,
+      waiting.set(el, () => {
+        const glide = el.animate([{ translate: `${x + dx}px ${y + dy}px` }, { translate: `${x}px ${y}px` }], {
+          duration: GLIDE,
+          easing: EASE,
+        })
+        glides.add(glide)
+        const landed = () => {
+          glides.delete(glide)
+          selRect = null
+          redraw()
+        }
+        glide.addEventListener("finish", landed)
+        glide.addEventListener("cancel", landed)
       })
-      glides.add(glide)
-      const landed = () => {
-        glides.delete(glide)
-        selRect = null
-        redraw()
-      }
-      glide.addEventListener("finish", landed)
-      glide.addEventListener("cancel", landed)
     }
+    startAll()
   }
   // Keep fallback anchors in case the page removes the immediate sibling.
   function rememberPosition(el: Element, copy = false) {
