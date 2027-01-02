@@ -964,6 +964,18 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     }
     return false
   }
+  // Twice the distance: an undo halfway puts the element that far from where it lands. With more than 50 boxes inside,
+  // it glides without reading them all.
+  function staysUnseen(el: Element, { dx, dy }: Shift) {
+    const margin = Math.max(innerWidth, innerHeight) + 2 * Math.hypot(dx, dy)
+    const away = (node: Element) => {
+      const r = visibleBox(node)
+      if (!r || r.bottom < -margin || r.right < -margin) return true
+      return r.top > innerHeight + margin || r.left > innerWidth + margin
+    }
+    const inside = el.getElementsByTagName("*")
+    return away(el) && inside.length <= 50 && Array.prototype.every.call(inside, away)
+  }
   function settle(before: Map<Element, DOMRect>) {
     if (still()) return
     const measure = (el: Element): Shift => {
@@ -975,8 +987,11 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     // Every box is read before the first glide starts, since a read after a start lays the page out again. Two things
     // need a box read after the glides before it: an element inside one that glides, and a container that scrolls back.
     const waiting = new Map<Element, Shift>()
-    const startAll = () => {
+    const startAll = (last = false) => {
       const inTurn = scrollsBack(waiting)
+      // A glide that runs already can still bring what is inside it into view.
+      if (last && !inTurn && !glides.size)
+        for (const [el, shift] of waiting) if (staysUnseen(el, shift)) waiting.delete(el)
       for (const [el, shift] of waiting) play(el, inTurn ? measure(el) : shift)
       waiting.clear()
     }
@@ -984,7 +999,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       for (let up = el.parentElement; up; up = up.parentElement) if (waiting.has(up)) startAll()
       waiting.set(el, measure(el))
     }
-    startAll()
+    startAll(true)
   }
   // Keep fallback anchors in case the page removes the immediate sibling.
   function rememberPosition(el: Element, copy = false) {

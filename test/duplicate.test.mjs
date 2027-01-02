@@ -366,7 +366,8 @@ test("duplicating a row reads every box before the first row below starts to gli
         document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
         return seen
       })
-      assert.deepEqual(seen, { starts: 62, readsAfterStart: 0 })
+      assert.ok(seen.starts > 30)
+      assert.equal(seen.readsAfterStart, 0)
     },
     PAGE.replace("</section>", `${rows}</section>`),
     "no-preference",
@@ -417,6 +418,91 @@ test("when a glide makes a page scrolled sideways scroll back, the boxes after i
       assert.equal(start, -90)
     },
     `<!doctype html><style>body{margin:0}p{margin:0;height:40px}</style><body><p id="x">X</p><p style="translate:10%">Wide</p><p id="y">Y</p></body>`,
+    "no-preference",
+  )
+})
+
+// 300 rows of 40px in an 800px high window. The copy moves every row below the first down by one.
+const LONG = `<!doctype html><style>body{margin:0}p{margin:0;height:40px}</style><body>${Array.from({ length: 300 }, (_, i) => `<p id="r${i}">Row ${i}</p>`).join("")}</body>`
+const copyFirst = () => {
+  window.tool.select(document.querySelector("#r0"))
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+}
+
+test("rows far below the window are in place from the start, unless a box inside them can be seen", async () => {
+  await withFrame(
+    async ({ read }) => {
+      await read(copyFirst)
+      const { gliding, near, last } = await read(() => ({
+        gliding: document.getAnimations().map((glide) => glide.effect.target.id),
+        near: [...document.querySelectorAll("p")]
+          .filter((row) => row.getBoundingClientRect().top < innerHeight * 2)
+          .every((row) => row.id === "r0" || row.getAnimations().length === 1),
+        last: document.querySelector("#r299").getBoundingClientRect().top,
+      }))
+      assert.ok(near)
+      assert.ok(gliding.length < 80, `${gliding.length} glides`)
+      for (const id of ["r200", "r210", "r220"]) assert.ok(gliding.includes(id), id)
+      assert.ok(!gliding.includes("r230"))
+      assert.equal(last, 300 * 40)
+    },
+    LONG.replace("Row 200", `<b style="position:fixed;top:90px">Pinned</b>`)
+      .replace("Row 210", `<b style="position:absolute;top:90px">Placed</b>`)
+      .replace("Row 220", `<b style="position:relative;top:-8800px">Sticks out</b>`),
+    "no-preference",
+  )
+})
+
+test("undoing a tall copy halfway through its glide leaves every row it brings back gliding", async () => {
+  await withFrame(
+    async ({ read }) => {
+      const rows = await read(() => {
+        const first = document.querySelector("#r0")
+        first.style.height = "4000px"
+        window.tool.select(first)
+        scrollTo(0, 3600)
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        for (const glide of document.getAnimations()) glide.currentTime = 60
+        window.tool.undo()
+        // On the screen now, or on it once the glide lands.
+        const seen = (row) => row.getBoundingClientRect().top < innerHeight
+        const now = [...document.querySelectorAll("p")].filter((row) => row !== first)
+        const moving = new Set(now.filter((row) => row.getAnimations().length))
+        const before = now.filter(seen)
+        for (const glide of document.getAnimations()) glide.finish()
+        return {
+          moving: moving.size,
+          seen: new Set([...before, ...now.filter(seen)]).size,
+          still: [...before, ...now.filter(seen)].filter((row) => !moving.has(row)).length,
+        }
+      })
+      assert.ok(rows.moving < 299)
+      assert.ok(rows.seen > 5)
+      assert.equal(rows.still, 0)
+    },
+    LONG,
+    "no-preference",
+  )
+})
+
+test("duplicating again while the rows glide starts every row on the screen where it was", async () => {
+  await withFrame(
+    async ({ read }) => {
+      await read(copyFirst)
+      const { before, start } = await read(() => {
+        const tops = () => ["r1", "r10", "r19"].map((id) => document.getElementById(id).getBoundingClientRect().top)
+        for (const glide of document.getAnimations()) {
+          glide.pause()
+          glide.currentTime = 60
+        }
+        const before = tops()
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }))
+        return { before, start: tops() }
+      })
+      assert.ok(before[0] > 40 && before[0] < 80)
+      start.forEach((top, i) => assert.ok(Math.abs(top - before[i]) < 0.5))
+    },
+    LONG,
     "no-preference",
   )
 })
