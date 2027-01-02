@@ -409,3 +409,138 @@ test("the playground reviews the real reorder and keeps the full agent message w
   assert.ok(await hint.isVisible())
   await page.close()
 })
+
+// The docs playground: the built script on a page of its own, counting how often the host reads the changes. Each read
+// puts the scroll position back once.
+async function playground() {
+  browser ??= await chromium.launch()
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" })
+  await page.setContent(
+    `<main style="padding:120px"><p id="a">First words</p><p id="b">Second words</p><p id="c">Third words</p></main>`,
+  )
+  await page.evaluate(() => {
+    const { scrollTo } = window
+    window.reads = 0
+    window.scrollTo = (...at) => {
+      window.reads++
+      scrollTo(...at)
+    }
+  })
+  await page.addScriptTag({ path: fileURLToPath(new globalThis.URL("../demo/dist/demo.iife.js", import.meta.url)) })
+  const button = page.locator("move-mode-dock [aria-haspopup=dialog]")
+  const pick = async (id) => {
+    const r = await page.locator(id).boundingBox()
+    await page.mouse.click(r.x + 200, r.y + r.height / 2)
+  }
+  const reads = () => page.evaluate(() => window.reads)
+  const paused = () => page.waitForTimeout(500)
+  return { page, button, pick, reads, paused }
+}
+
+test("a held arrow reads the changes for the first step and after the last, not for each", async () => {
+  const { page, button, pick, reads, paused } = await playground()
+  await pick("#a")
+  await page.evaluate(() => {
+    for (let i = 0; i < 100; i++)
+      dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, repeat: i > 0, cancelable: true }))
+  })
+  assert.equal(await reads(), 1)
+  await paused()
+  assert.equal(await reads(), 2)
+  assert.equal(await button.textContent(), "Changes (1)")
+  await paused()
+  assert.equal(await reads(), 2)
+  await page.close()
+})
+
+test("the number leaves out an element moved away and back, and one the page removed", async () => {
+  const { page, button, pick, paused } = await playground()
+  for (const id of ["#a", "#b", "#c"]) {
+    await pick(id)
+    await page.keyboard.press("Alt+ArrowRight")
+  }
+  await paused()
+  assert.equal(await button.textContent(), "Changes (3)")
+  await page.keyboard.press("Alt+ArrowLeft")
+  await paused()
+  assert.equal(await button.textContent(), "Changes (2)")
+  await page.evaluate(() => document.querySelector("#b").remove())
+  await pick("#a")
+  await page.keyboard.press("Alt+ArrowLeft")
+  await paused()
+  assert.ok(await button.isHidden())
+  await page.close()
+})
+
+test("opening the list right after an edit shows that edit, and the last undo hides the button at once", async () => {
+  const { page, button, pick, paused } = await playground()
+  await pick("#a")
+  await page.keyboard.press("Alt+ArrowRight")
+  await paused()
+  assert.equal(await button.textContent(), "Changes (1)")
+  const text = await page.evaluate(() => {
+    dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, cancelable: true }))
+    document.querySelector("move-mode-dock").shadowRoot.querySelector("[aria-haspopup=dialog]").click()
+    return document.querySelector("move-review").shadowRoot.querySelector("textarea").value
+  })
+  assert.match(text, /2px/)
+  await page.keyboard.press("Escape")
+  const hidden = await page.evaluate(() => {
+    const root = document.querySelector("move-mode-dock").shadowRoot
+    while (!root.querySelector("[data-do=undo]").disabled) root.querySelector("[data-do=undo]").click()
+    return root.querySelector("[aria-haspopup=dialog]").hidden
+  })
+  assert.ok(hidden)
+  await page.close()
+})
+
+test("reading the changes waits for the text edit, field value or drag that began after the last edit", async () => {
+  const { page, button, pick, reads, paused } = await playground()
+  await pick("#a")
+  await page.keyboard.press("Alt+ArrowRight")
+  await page.keyboard.press("Alt+ArrowRight")
+  await page.keyboard.press("Enter")
+  await paused()
+  assert.equal(await reads(), 1)
+  assert.equal(await page.locator("#a").getAttribute("contenteditable"), "plaintext-only")
+  await page.keyboard.type("New words")
+  await paused()
+  await page.keyboard.press("Enter")
+  await paused()
+  assert.equal(await page.locator("#a").textContent(), "New words")
+  assert.equal(await reads(), 2)
+  assert.equal(await button.textContent(), "Changes (1)")
+
+  // A value stepped in a field is entered with Enter, and the number follows while the field keeps the focus.
+  await pick("#b")
+  await page.keyboard.press("Alt+ArrowRight")
+  await paused()
+  assert.equal(await reads(), 3)
+  await page.keyboard.press("s")
+  const size = page.getByLabel("Font size", { exact: true })
+  await size.press("ArrowUp")
+  await size.press("Enter")
+  await size.press("ArrowUp")
+  await paused()
+  assert.equal(await reads(), 3)
+  await size.press("Enter")
+  await paused()
+  assert.equal(await reads(), 4)
+  assert.equal(await button.textContent(), "Changes (2)")
+  await page.evaluate(() => document.querySelector("move-mode").shadowRoot.activeElement.blur())
+  await page.keyboard.press("s")
+
+  await pick("#c")
+  await page.keyboard.press("Alt+ArrowRight")
+  const r = await page.locator("#c").boundingBox()
+  await page.mouse.move(r.x + 200, r.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(r.x + 230, r.y + 8, { steps: 4 })
+  await paused()
+  assert.equal(await reads(), 4)
+  await page.mouse.up()
+  await paused()
+  assert.equal(await reads(), 5)
+  assert.equal(await button.textContent(), "Changes (3)")
+  await page.close()
+})

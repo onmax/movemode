@@ -1,6 +1,6 @@
-import { formatMoveChange } from "../src/change.ts"
 import { message, review } from "./review.ts"
 import { mountMove } from "../src/index.ts"
+import { watchChanges } from "./watch.ts"
 
 // `?stress` on the page's URL adds 5,000 elements, to time moves on a large page: the benchmark opens it, the dock does not.
 const STRESS = 5000
@@ -16,18 +16,22 @@ const changes = document.createElement("button")
 changes.type = "button"
 changes.hidden = true
 changes.setAttribute("aria-haspopup", "dialog")
-let revision = 0
-let edits: string[] = []
-changes.addEventListener("click", () => review("Changes", message(edits), edits))
+const watch = shell
+  ? null
+  : watchChanges(
+      () => tool.changes(),
+      (edits) => {
+        changes.hidden = !edits.length
+        changes.textContent = `Changes (${edits.length})`
+      },
+    )
+changes.addEventListener("click", () => {
+  const edits = watch!.read()
+  if (edits.length) review("Changes", message(edits), edits)
+})
 
 const tool = mountMove({
-  onChange({ rev }) {
-    if (shell || rev === revision) return
-    revision = rev
-    edits = tool.changes().map(({ change }) => formatMoveChange(change))
-    changes.hidden = !edits.length
-    changes.textContent = `Changes (${edits.length})`
-  },
+  onChange: watch?.onChange,
   dock: { at: shell ? "top" : "bottom", document: dockWindow.document },
   ignore: (element) =>
     !!element.closest("drop-comments, drop-bubble, drop-ins, drop-edit, move-review, dialog[data-review]"),
