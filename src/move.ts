@@ -1368,6 +1368,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       const past = textAfter(last, lastAt)
       let node = first.nodeType === 3 ? (walker.currentNode = first) : textAfter(first, firstAt)
       for (; node && node !== past; node = walker.nextNode()) {
+        // SAFETY: The initial node is either a text node (nodeType 3) or, like every later node, returned by SHOW_TEXT.
         const text = node as Text
         if (text.length && !(text === first && firstAt === text.length) && !(text === last && lastAt === 0))
           texts.push(text)
