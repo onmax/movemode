@@ -26,7 +26,10 @@ const tool = (${createMoveTool})({
   pathOf: (element) => targets.pathOf(element),
   labelOf: targets.labelOf,
   isPage: (element) => element !== host,
-  onChange: () => parent.postMessage({ type: "changes", changes: tool.changes().map((entry) => entry.change) }, "*"),
+})
+addEventListener("message", (event) => {
+  if (event.source !== parent || event.data?.type !== "read-changes") return
+  parent.postMessage({ type: "changes", changes: tool.changes().map((entry) => entry.change) }, "*")
 })
 tool.start()`
 
@@ -50,6 +53,8 @@ Set `--hi`, `--hi-fill`, `--sf`, and optional `--guide` on the shadow host. See 
 
 ## Reading changes in the host
 
+Ask the frame for its changes when the person hands them over, not on every `onChange`: `changes()` undoes and redoes the whole history to measure it. To show a count while they edit, post `state.changed` from `onChange`.
+
 Check that `event.source` matches your frame, then validate `event.data` with `MoveChangeSchema` since a framed page can post anything. Install `valibot` to compose and parse the message schema as below.
 
 ```ts [host.ts]
@@ -63,6 +68,8 @@ addEventListener("message", (event) => {
   const result = v.safeParse(Message, event.data)
   if (result.success) show(result.output.changes.map(formatMoveChange))
 })
+
+sendButton.onclick = () => frame.contentWindow.postMessage({ type: "read-changes" }, "*")
 ```
 
 ## Bundling rules

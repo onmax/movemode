@@ -66,7 +66,7 @@ const jsOnly = mountMove({ engine: null }) // opt out and stay in JavaScript
 
 ## Track state
 
-`onChange` fires on every selection and edit. Check `state.rev` so you only call `tool.changes()` when the page changed. `state.changed` is a cheap count of the elements with edits, for a badge or a Reset button.
+`onChange` fires on every selection and edit. `state.rev` grows only when the page changed. `state.changed` is a cheap count of the elements with edits, for a badge or a Reset button. Call `tool.changes()` when the person hands the edits over, not here: it undoes and redoes the whole history to measure it.
 
 ```ts [review.ts]
 import { mountMove, type MoveState } from "movemode"

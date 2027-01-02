@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue"
 import { createMoveTool, createTargets, MOVE_CSS, type MoveState, type MoveTool } from "../../../../src/index.ts"
-import { formatMoveChange } from "../../../../src/change.ts"
 import { message, review } from "../../../../demo/review.ts"
+import { watchChanges } from "../../../../demo/watch.ts"
 import DesignPill from "../DesignPill.vue"
 import copy from "../../home.json"
 
@@ -17,6 +17,7 @@ const command = computed(() =>
   manager.value === "agent" ? copy.prompt : `${manager.value} ${manager.value === "npm" ? "install" : "add"} movemode`,
 )
 let tool: MoveTool
+let watched: ReturnType<typeof watchChanges>
 const active = ref(false)
 const state = shallowRef<MoveState>()
 const announcement = ref("")
@@ -40,6 +41,16 @@ async function write(value: string, key: string) {
   feedbackTimer = setTimeout(() => (feedback.value = ""), 2000)
 }
 
+function reviewChanges() {
+  const list = watched.read()
+  if (list.length) review(copy.changes, message(list), list)
+}
+
+function copyChanges() {
+  const list = watched.read()
+  if (list.length) write(message(list), "changes")
+}
+
 // Release the editor's Tab and arrow keys when a control outside the demo gets focus.
 function onFocus(event: FocusEvent) {
   if (!event.composedPath().includes(canvas.value!)) tool.select(null)
@@ -61,7 +72,10 @@ onMounted(() => {
   const layer = document.createElement("div")
   shadow.append(style, layer)
   const { pathOf, labelOf } = createTargets()
-  let revision = 0
+  watched = watchChanges(
+    () => tool.changes(),
+    (list) => (edits.value = list),
+  )
   tool = createMoveTool({
     layer,
     pathOf: (el) => pathOf(el),
@@ -78,10 +92,7 @@ onMounted(() => {
     say: (text) => (announcement.value = text),
     onChange(next) {
       state.value = next
-      const { rev } = next
-      if (rev === revision) return
-      revision = rev
-      edits.value = tool.changes().map((entry) => formatMoveChange(entry.change))
+      watched.onChange(next)
     },
   })
   setDesign(true)
@@ -91,6 +102,7 @@ onBeforeUnmount(() => {
   clearTimeout(feedbackTimer)
   document.removeEventListener("focusin", onFocus)
   tool.stop()
+  watched.stop()
 })
 </script>
 
@@ -146,10 +158,10 @@ onBeforeUnmount(() => {
       <DesignPill v-if="state" :tool="tool" :state="state" :active="active" @toggle="setDesign(!active)" />
       <div class="sr-only" role="status">{{ announcement }}</div>
       <div v-if="edits.length" class="mm-dock">
-        <button type="button" aria-haspopup="dialog" @click="review(copy.changes, message(edits), edits)">
+        <button type="button" aria-haspopup="dialog" @click="reviewChanges">
           {{ copy.changes }} <span>({{ edits.length }})</span>
         </button>
-        <button type="button" @click="write(message(edits), 'changes')">
+        <button type="button" @click="copyChanges">
           {{ feedback === message(edits) ? copy.copied : copy.copyChanges }}
         </button>
       </div>
