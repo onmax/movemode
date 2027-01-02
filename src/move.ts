@@ -918,27 +918,73 @@ export function createMoveTool(env: MoveEnv): MoveTool {
     rev++
     changed()
   }
+  type Shift = { dx: number; dy: number; x: number; y: number }
+  function play(el: Element, { dx, dy, x, y }: Shift) {
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return
+    const glide = el.animate([{ translate: `${x + dx}px ${y + dy}px` }, { translate: `${x}px ${y}px` }], {
+      duration: GLIDE,
+      easing: EASE,
+    })
+    glides.add(glide)
+    const landed = () => {
+      glides.delete(glide)
+      selRect = null
+      redraw()
+    }
+    glide.addEventListener("finish", landed)
+    glide.addEventListener("cancel", landed)
+  }
+  // A glide that starts nearer the top left can shorten what its container scrolls over, and a container scrolled that
+  // far then scrolls back, which moves every box in it.
+  function scrollsBack(moves: Map<Element, Shift>) {
+    let dx = 0,
+      dy = 0
+    const parents = new Set<Element>()
+    for (const [el, shift] of moves) {
+      // A percentage is read as pixels, so that glide starts anywhere.
+      const anywhere = getComputedStyle(el).translate.includes("%")
+      dx = Math.max(dx, anywhere ? Infinity : Math.abs(shift.dx))
+      dy = Math.max(dy, anywhere ? Infinity : Math.abs(shift.dy))
+      parents.add(el.parentElement!)
+    }
+    for (const parent of parents) {
+      let turned = false
+      for (let up: Element | null = parent; up; up = up.parentElement) {
+        const { overflow, transform, rotate, scale } = getComputedStyle(up)
+        const page = up === doc.body || up === doc.documentElement
+        if (page || overflow !== "visible") {
+          const over = (by: number, at: number, range: number) =>
+            range > 0 && (turned || (by > 0 && Math.abs(at) + by + 1 > range))
+          if (over(dx, up.scrollLeft, up.scrollWidth - up.clientWidth)) return true
+          if (over(dy, up.scrollTop, up.scrollHeight - up.clientHeight)) return true
+          if (!page) break
+        }
+        turned ||= transform !== "none" || rotate !== "none" || scale !== "none"
+      }
+    }
+    return false
+  }
   function settle(before: Map<Element, DOMRect>) {
     if (still()) return
-    for (const [el, was] of before) {
+    const measure = (el: Element): Shift => {
+      const was = before.get(el)!
       const now = el.getBoundingClientRect()
-      const dx = was.left - now.left,
-        dy = was.top - now.top
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
       const [x, y] = translateOf(el)
-      const glide = el.animate([{ translate: `${x + dx}px ${y + dy}px` }, { translate: `${x}px ${y}px` }], {
-        duration: GLIDE,
-        easing: EASE,
-      })
-      glides.add(glide)
-      const landed = () => {
-        glides.delete(glide)
-        selRect = null
-        redraw()
-      }
-      glide.addEventListener("finish", landed)
-      glide.addEventListener("cancel", landed)
+      return { dx: was.left - now.left, dy: was.top - now.top, x, y }
     }
+    // Every box is read before the first glide starts, since a read after a start lays the page out again. Two things
+    // need a box read after the glides before it: an element inside one that glides, and a container that scrolls back.
+    const waiting = new Map<Element, Shift>()
+    const startAll = () => {
+      const inTurn = scrollsBack(waiting)
+      for (const [el, shift] of waiting) play(el, inTurn ? measure(el) : shift)
+      waiting.clear()
+    }
+    for (const el of before.keys()) {
+      for (let up = el.parentElement; up; up = up.parentElement) if (waiting.has(up)) startAll()
+      waiting.set(el, measure(el))
+    }
+    startAll()
   }
   // Keep fallback anchors in case the page removes the immediate sibling.
   function rememberPosition(el: Element, copy = false) {
