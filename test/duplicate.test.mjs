@@ -345,3 +345,59 @@ test("Option switches a group drag to copies until released, and Escape discards
     0,
   )
 })
+
+test("Option-drag of many elements lays the page out a few times, not once per copy", async () => {
+  await withFrame(
+    async ({ page, read }) => {
+      await page.mouse.move(350, 4)
+      await page.mouse.down()
+      await page.mouse.move(4, 180, { steps: 4 })
+      await page.mouse.up()
+      await page.mouse.move(A.x, A.y)
+      await page.mouse.down()
+      await page.mouse.move(A.x + 20, A.y + 20)
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Performance.enable")
+      const layouts = async () =>
+        (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "LayoutCount").value
+      const before = await layouts()
+      await page.keyboard.down("Alt")
+      assert.equal(await read(() => document.querySelectorAll("#row > div").length), 80)
+      const used = (await layouts()) - before
+      assert.ok(used > 0 && used < 15, `${used} layouts for 40 copies`)
+    },
+    `<!doctype html><style>body{margin:0}#row{width:340px;display:flex;flex-wrap:wrap;gap:4px;padding:30px 10px}#row>div{width:30px;height:30px;background:#ddd}</style><body><div id="row">${"<div></div>".repeat(40)}</div></body>`,
+  )
+})
+
+// D is copied before C. The copy of A already moves D with the first rule, and only the copy of B does with the second.
+test.each([
+  [":nth-child(n+5)", [10, 70, 120, 180, 270, 330, 420, 480]],
+  [":nth-child(6)", [10, 70, 120, 180, 230, 290, 340, 440]],
+])("Option-drag puts each copy where its original is once the earlier copies exist, with %s", async (rule, lefts) => {
+  await withFrame(
+    async ({ page, read }) => {
+      await page.mouse.click(A.x, A.y)
+      await page.keyboard.down("Shift")
+      for (const x of [B.x, 390, C.x]) await page.mouse.click(x, A.y)
+      await page.keyboard.up("Shift")
+      await page.mouse.move(A.x, A.y)
+      await page.mouse.down()
+      await page.mouse.move(A.x + 60, A.y + 210)
+      await page.keyboard.down("Alt")
+      const boxes = await read(() =>
+        [...document.querySelectorAll("#row > div")].map((el) => {
+          const { x, y } = el.getBoundingClientRect()
+          return [x, y]
+        }),
+      )
+      assert.deepEqual(
+        boxes,
+        lefts.map((left, i) => [left, i % 2 ? 220 : 10]),
+      )
+    },
+    PAGE.replace("</style>", `#row>div${rule}{margin-left:40px}</style>`).replace("C</div>", "C</div><div>D</div>"),
+    "reduce",
+    0,
+  )
+})
