@@ -1404,8 +1404,9 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       redraw()
     }
     // Moves the selected words out of a mark, splitting it, and keeps the rest of it marked.
-    const unmark = (mark: Element, texts: Text[]) => {
-      const range = doc.createRange()
+    // It borrows the caller's range, as the browser updates every range made here on each later change until it is
+    // collected. That range must not be the selection's own, which the browser would redraw at each step.
+    const unmark = (range: Range, mark: Element, texts: Text[]) => {
       range.setStartAfter(texts.at(-1)!)
       range.setEnd(mark, mark.childNodes.length)
       const tail = mark.cloneNode(false)
@@ -1427,7 +1428,8 @@ export function createMoveTool(env: MoveEnv): MoveTool {
       pieces.set(tail, group)
       return tail
     }
-    function format(kind: string, href = "", range = current()) {
+    function format(kind: string, href = "") {
+      const range = current()
       if (!range) return
       if (kind === "a" && range.collapsed) {
         const link = markOf(range.startContainer, "a")
@@ -1446,6 +1448,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         for (const mark of new Set(marks))
           if (mark)
             unmark(
+              range,
               mark,
               texts.filter((text) => mark.contains(text)),
             )
@@ -1485,7 +1488,7 @@ export function createMoveTool(env: MoveEnv): MoveTool {
         !href.trim() ||
         /^(https?:|mailto:|tel:|#|[^:]*$|[^:]*[/?#])/i.test(href.trim().replace(/[\p{Cc}\s]/gu, ""))
       )
-        format("a", href.trim(), range)
+        format("a", href.trim())
       else {
         show(range)
         env.say?.("A link can start with http, https, mailto, tel or #, or be a relative address")
